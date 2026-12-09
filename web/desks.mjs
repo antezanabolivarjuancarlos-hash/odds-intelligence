@@ -73,12 +73,10 @@ export function deskController(node,fixtures,histories,settings,loadContext,scou
    for(let i=0;i<events.length&&gen===run;i+=4){
     await Promise.all(events.slice(i,i+4).map(async e=>{
 
-     const [g,priced]=await Promise.all([histories(e).catch(()=>[[],[]]),live?houseBoard(e):e]);e=priced;if(gen!==run)return;
-     const lines=live?liveLines(e,g):vipLines(e,g).slice(0,1);
+     const [g,priced]=await Promise.all([histories(e).catch(()=>[[],[]]),houseBoard(e)]);e=priced;if(gen!==run)return;
+     const lines=live?liveLines(e,g).filter(p=>p.value&&p.price):vipLines(e,g).slice(0,1);
      if(!live&&!lines.length){
-      const reference=(await referenceLines(e,g))[0];if(gen!==run)return;
-      const fallback=reference||watchLine(e,g);if(fallback)lines.push(fallback);
-      else{if(g.some(group=>group.length<8))shortHistory++;return}
+      if(g.some(group=>group.length<8))shortHistory++;return
      }
      picks+=lines.length;
      shown++;const names=e.teams.map(t=>esc(t.name)),score=e.teams.map(t=>esc(e.sport==='tennis'&&t.sets?.length?t.sets.join(' · '):t.score)).join(' – ');
@@ -98,7 +96,7 @@ export function deskController(node,fixtures,histories,settings,loadContext,scou
      }
      if(live&&summary&&!e.external&&e.sport!=='tennis'){
       const holder=document.createElement('div');card.append(holder);
-      summary(e).then(d=>{if(gen!==run)return;const sample=snapshot(e,d),rows=liveChoices(e,g,sample,null);
+      summary(e).then(d=>{if(gen!==run)return;const sample=snapshot(e,d),rows=liveChoices(e,g,sample,null).filter(r=>r.value);
        if(rows.length){const h=document.createElement('h4'),dock=document.createElement('div');h.textContent='Recomendaciones por ritmo';holder.append(h,dock);renderChoices(dock,rows,e,'')}
        pacePanel(holder,e,sample,paceHistory)}).catch(()=>{});
      }

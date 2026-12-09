@@ -31,5 +31,47 @@ export async function houseBoard(e,extra=[]){
   }
   items=await cache.get(key).data;
  }
- return {...e,offers:currentOffers(e,[...extra,...items])};
+ return {...e,offers:e.state==='pre'?pregameOffers(e,[...extra,...items]):currentOffers(e,[...extra,...items])};
+}
+
+export function pregameOffers(event,records,now=Date.now()){
+ if(event.state!=='pre'||Date.parse(event.date)<=now)return [];
+ const usable=o=>o.book?.trim()&&!o.inPlay&&!o.archive&&!o.suspended&&(!o.quoteTime||(Date.parse(o.quoteTime)<=now&&now-Date.parse(o.quoteTime)<86400000));
+ const offers=(event.offers||[]).filter(usable);
+ for(const raw of records){
+  if(raw.suspended||raw.isSuspended||raw.isLive||raw.inPlay||raw.type?.name==='live')continue;
+  const book=raw.provider?.name,quoteTime=raw.lastUpdated||raw.lastModified||raw.updateTimeStamp;
+  if(!usable({book,quoteTime}))continue;
+  const money=side=>decimal(raw.moneyline?.[side]?.close?.odds??raw[side+'TeamOdds']?.current?.moneyLine?.american??raw[side+'TeamOdds']?.moneyLine);
+  const prices=[money('home'),...(event.sport==='soccer'?[money('draw')]:[]),money('away')];
+  const total=dir=>raw.total?.[dir]?.close||{};
+  const line=dir=>{const v=total(dir).line??raw.overUnder;return /^[ou]?\d+(\.\d+)?$/i.test(String(v))?Number(String(v).replace(/^[ou]/i,'')):NaN};
+  const pair=['over','under'].map(dir=>decimal(total(dir).odds??raw[dir+'Odds']));
+  const totalMarket=line('over')===line('under')&&pair.every(x=>x>1)?{line:line('over'),prices:pair}:null;
+  if(prices.some(x=>x>1)||totalMarket)offers.push({book,prices,totalMarket,quoteTime});
+ }
+ const books=new Map();
+ for(const o of offers){
+  const k=o.book.toLowerCase();
+  if(!books.has(k))books.set(k,{winner:null,totals:new Map()});
+  const b=books.get(k);
+  if(o.prices?.some(p=>p>1))b.winner=o;
+  if(o.totalMarket)b.totals.set(o.totalMarket.line,o);
+ }
+ const merged=[];
+ for(const {winner,totals} of books.values()){
+  if(winner)merged.push({...winner,totalMarket:null});
+  for(const o of totals.values())merged.push({...o,prices:event.sport==='soccer'?[null,null,null]:[null,null]});
+ }
+ return merged;
+}
+export function publishedRows(e){
+ const rows=new Map(),labels=[e.teams[0].name,...(e.sport==='soccer'?['Empate']:[]),e.teams[1].name];
+ for(const o of e.offers||[]){
+  if(!o.book||o.archive||o.inPlay)continue;
+  function add(label,price){if(Number.isFinite(price)&&price>1)rows.set(o.book+'|'+label,{label,book:o.book,price})}
+  o.prices?.forEach((p,i)=>add('Resultado · '+labels[i],p));
+  const m=o.totalMarket;if(m&&Number.isFinite(m.line))m.prices.forEach((p,i)=>add((i?'Menos':'Más')+' de '+m.line+(e.sport==='soccer'?' goles':' puntos'),p));
+ }
+ return [...rows.values()];
 }

@@ -42,7 +42,7 @@ export function pulseController(node,api,fixtures,paceHistory){
      }else article.insertAdjacentHTML('beforeend','<p>Partido en vivo. El desglose de juegos por set está pendiente.</p>');
      cards.append(article);continue;
     }
-    const recommendations=liveChoices(e,[[],[]],pace,signal);
+    const recommendations=liveChoices(e,[[],[]],pace,signal).filter(r=>r.value);
     if(recommendations.length){const heading=document.createElement('h4'),dock=document.createElement('div');heading.textContent='Recomendaciones en vivo';article.append(heading,dock);renderChoices(dock,recommendations,e,'')}
     if(pacePanel(article,e,pace,paceHistory))withPace++;
     if(!signal||!fresh(signal.at,Date.now())){article.insertAdjacentHTML('beforeend','<p>'+esc(e.teams.map(t=>t.score).join(' – '))+' · '+esc(e.detail)+'. Falta una jugada reciente verificable con el mismo marcador.</p>');cards.append(article);continue}

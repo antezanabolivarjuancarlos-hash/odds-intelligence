@@ -334,3 +334,12 @@ import {sportsEvents,unionRows} from './web/globalboard.mjs';
  assert.ok(priced.some(r=>r.value&&r.price===2.6&&r.title.includes('3.5')));
  assert.equal(liveChoices(e,[[],[]],sample,null,now+90000).length,0);
 }
+{
+ const {pregameOffers,publishedRows}=await import('./web/house.mjs');
+ const now=Date.now(),e={date:new Date(now+86400000).toISOString(),sport:'soccer',state:'pre',teams:[{name:'A'},{name:'B'}],offers:[]};
+ const raw={provider:{name:'Casa de prueba'},overUnder:2.5,overOdds:-110,underOdds:100};
+ const got=pregameOffers(e,[raw,{...raw,overOdds:120},{...raw,overUnder:3.5,isSuspended:true},{...raw,overUnder:4.5,isLive:true}],now);
+ const rows=publishedRows({...e,offers:got});
+ assert.equal(rows.length,2);assert.equal(rows[0].price,2.2);assert.match(rows[0].label,/2.5/);
+ assert.equal(pregameOffers(e,[{...raw,lastUpdated:new Date(now-86400001).toISOString()}],now).length,0);
+}

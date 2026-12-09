@@ -14,12 +14,12 @@ export function normalize(data,sport,slug,catalog,date,end=date){
  if(localDay<date||localDay>end||c.competitors?.length!==2)continue;
  const teams=[...c.competitors].sort((a,b)=>Number(b.homeAway==='home')-Number(a.homeAway==='home')).map(v=>{const t=v.team||v.athlete||v.roster||{};return {id:v.id,name:t.displayName||t.fullName||v.athletes?.map(a=>a.displayName).filter(Boolean).join(' / ')||v.displayName||'Por definir',short:t.abbreviation||t.shortName||t.displayName,logo:t.logo||t.flag?.href||'',score:v.score?.displayValue??v.score??'—',form:v.form||'',sets:(v.linescores||[]).map(x=>x.displayValue??x.value??'—')}});
  const state=(c.status||e.status)?.type||{};
- const offers=(c.odds||[]).filter(Boolean).map(o=>{const price=(side,legacy)=>decimal(o.moneyline?.[side]?.close?.odds??o[legacy]?.moneyLine);const prices=[price('home','homeTeamOdds'),...(sport==='soccer'?[price('draw','drawOdds')]:[]),price('away','awayTeamOdds')];const over=o.total?.over?.close,under=o.total?.under?.close;
+ const offers=(c.odds||[]).filter(o=>o&&!o.suspended&&!o.isSuspended).map(o=>{const price=(side,legacy)=>decimal(o.moneyline?.[side]?.close?.odds??o[legacy]?.moneyLine);const prices=[price('home','homeTeamOdds'),...(sport==='soccer'?[price('draw','drawOdds')]:[]),price('away','awayTeamOdds')];const over=o.total?.over?.close,under=o.total?.under?.close;
  const readLine=x=>Number.isFinite(x)&&x>=0?x:typeof x==='string'&&/^[ou]?\d+(?:\.\d+)?$/i.test(x)?Number(x.replace(/^[ou]/i,'')):null;
  const line=readLine(over?.line),other=readLine(under?.line);
  const pair=[decimal(over?.odds),decimal(under?.odds)];
  const totalMarket=line!=null&&line===other&&pair.every(x=>x>1)?{line,prices:pair}:null;
- return {inPlay:o.type?.name==='live'||o.isLive===true||/live odds|in.play/i.test(o.provider?.name||''),quoteTime:o.lastUpdated||o.lastModified||null,book:o.provider?.name,totalMarket,prices,spread:number(o.pointSpread?.home?.close?.line),total:number(o.overUnder)}}).filter(o=>o.book&&(o.prices.every(x=>x>1)||o.totalMarket));
+ return {inPlay:o.type?.name==='live'||o.isLive===true||/live odds|in.play/i.test(o.provider?.name||''),quoteTime:o.lastUpdated||o.lastModified||null,book:o.provider?.name,totalMarket,prices,spread:number(o.pointSpread?.home?.close?.line),total:number(o.overUnder)}}).filter(o=>o.book&&(o.prices.some(x=>x>1)||o.totalMarket));
  result.push({id:String(c.id),event:e.id,year:e.season?.year,week:e.week?.number,neutral:c.neutralSite===true,date:c.date||e.date,sport,slug:slug==='all'?(league?.slug||'all'):slug,league:tennis?e.name:league?.name||data.leagues?.[0]?.name||e.season?.slug||slug,teams,period:(c.status||e.status)?.period,displayClock:(c.status||e.status)?.displayClock,teamsLiveStatus:state.name,state:state.state,detail:state.shortDetail||'',venue:c.venue?.fullName||e.venue?.fullName||'',offers,link:e.links?.find(x=>x.href?.startsWith('https://www.espn.com/'))?.href});
  }}return result;
 }

@@ -1,9 +1,6 @@
 import {vipEvidence,vipHistory} from './vipcheck.mjs';
 import {strongLines} from './strong.mjs';
 import {liveLines} from './live.mjs';
-import {board} from './booklines.mjs';
-import {file} from './advance.mjs';
-import {feedName,matchRow} from './pricefiles.mjs';
 import {houseBoard,currentOffers} from './house.mjs';
 import {snapshot,paceRead,paceArgument} from './pace.mjs';
 import {readSignal} from './gameprob.mjs';
@@ -98,7 +95,7 @@ export function renderChoices(node,rows,e,empty){
 }
 export async function matchLive(node,e,g,api){
  node.textContent='Consultando el marcador y las líneas en vivo…';
- try{renderChoices(node,await refreshLive(e,g,api),e,'Aún faltan datos en vivo suficientes para recomendar una línea de este partido.')}catch{node.textContent='La fuente en vivo no respondió. Vuelve a actualizar el partido.'}
+ try{renderChoices(node,(await refreshLive(e,g,api)).filter(r=>r.value),e,'Aún faltan datos en vivo suficientes para recomendar una línea de este partido.')}catch{node.textContent='La fuente en vivo no respondió. Vuelve a actualizar el partido.'}
 }
 export function trendDesk(node,e,g,stamp,players=[],api){
  if(!['pre','in'].includes(e.state))return;
@@ -117,7 +114,7 @@ export function trendDesk(node,e,g,stamp,players=[],api){
     e.teams.forEach((t,i)=>push(markets.findIndex(m=>m.label==='Victoria'&&m.subject===t.name),.5,true,o.prices?.[i&&e.sport==='soccer'?2:i]));
    }}
    if(Date.now()-stamp<120000)read(e.offers,'Ficha del partido',stamp+120000);
-   if(feedName(e)){try{const f=await file(feedName(e)),ts=Date.parse(f.modified);if(Date.now()-ts>=0&&Date.now()-ts<36*3600000){const m=matchRow(f.rows,e);if(m)read(board(m),'Archivo Football-Data · reconfirmar',ts+36*3600000)}}catch{}}
+
    const now=Date.now(),usable=quotes.filter(q=>q.expires>now&&!quotes.some(x=>x.source==='Ficha del partido'&&x.expires>now&&q.source!==x.source&&x.market===q.market&&x.line===q.line&&x.over===q.over&&x.book===q.book));
    const rows=rankLines(e,g,markets,usable,stamp).slice(0,2).map(r=>({...r,value:true,archive:r.source.startsWith('Archivo'),why:r.why+' '+r.source+'. Margen estimado '+(r.edge*100).toFixed(1)+' %.',expires:Math.min(Date.parse(e.date),r.expires)}));
    renderChoices(result,rows,e,usable.length?'Las líneas evaluadas no alcanzan el margen conservador del 8 %.':'Sin línea de casa comparable con el historial disponible.');

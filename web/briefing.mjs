@@ -67,7 +67,8 @@ export function reasoning(p,groups,n,b){
  const evidence=samples.map((g,i)=>{
   const hits=g.filter(m=>total?(p.i%2?m.a+m.b<line:m.a+m.b>line):event.sport==='soccer'&&p.i===1?m.a===m.b:i===(p.i===0?0:1)?m.a>m.b:m.a<m.b).length;
   const what=total?'partidos cumplieron el total':event.sport==='soccer'&&p.i===1?'empates':i===(p.i===0?0:1)?'victorias':'derrotas';
-  return event.teams[i].name+': '+hits+' de '+g.length+' '+what;
+  const avg=k=>(g.reduce((sum,match)=>sum+match[k],0)/g.length).toFixed(1);
+  return event.teams[i].name+': '+hits+' de '+g.length+' '+what+' (promedio a favor '+avg('a')+' y en contra '+avg('b')+')';
  }).join('. ');
  const factors=[];
  if(b?.injuries.length){const x=b.injuries[0];factors.push('Revisar el rol de '+x.name+' ('+x.team+', '+x.status+').')}

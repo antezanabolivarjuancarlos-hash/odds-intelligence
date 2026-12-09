@@ -30,6 +30,7 @@ export function compareMarkets(e,series,n,minimumPrice=1.45){
  }
  const labels=[e.teams[0].name,...(e.sport==='soccer'?['Empate']:[]),e.teams[1].name];
  for(const offer of e.offers){
+  if(!offer.book||offer.inPlay||offer.archive||offer.suspended)continue;
   add(offer,model(e.sport,...groups),model(e.sport,...short),offer.prices,labels,labels.map((_,i)=>i),e.sport==='football'?nflProjection(...groups)?.tie||0:0);
   const line=offer.totalMarket?.line;
   if(Number.isFinite(line)&&line>=0&&line%1===.5){

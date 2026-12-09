@@ -5,7 +5,7 @@ import {tennisDay} from './tennis.mjs';
 import {worldwide,boardRange,timeBand} from './globalboard.mjs';
 import {deskController} from './desks.mjs';
 import {attachQuery,parseMarket} from './query.mjs';
-import {shortlist,watchCards} from './individual.mjs';
+import {houseBoard,publishedRows} from './house.mjs';
 import {trendDesk,matchLive} from './trenddesk.mjs';
 import {strongPanel} from './strong.mjs';
 import {feed,showRecords,formView} from './field.mjs';
@@ -120,7 +120,7 @@ function pickPanel(e,series){
  if(e.state==='in'){listedPicks=[];return '<h3>Picks del partido en vivo</h3><div data-live-picks></div>'}
  const all=candidates(e,series,span);
  const unique=all.filter((p,i)=>all.findIndex(x=>x.i===p.i)===i);
- listedPicks=valid(e)?unique.filter(p=>p.backed).slice(0,3):[];
+ listedPicks=valid(e)?unique.filter(p=>p.backed).filter((p,i,a)=>a.findIndex(x=>(p.i<1000)===(x.i<1000))===i).slice(0,2):[];
  const reason=e.state!=='pre'?'El encuentro ya comenzó. Los cálculos previos solo sirven como referencia.':!valid(e)?'Actualiza la cartelera para consultar precios recientes.':!e.offers.length?'Sin cuotas completas publicadas para este partido.':!all.length?'Faltan resultados previos o una línea compatible para valorar este mercado.':'Ningún mercado supera juntos los filtros de probabilidad, precio, muestra y estabilidad.';
  const cards=listedPicks.map((p,i)=>{
   const title=i===0?'Pick principal de valor':'Alternativa con respaldo';const why=reasoning(p,series,span,brief);
@@ -129,7 +129,7 @@ function pickPanel(e,series){
  const spreads=unique.map(v=>{const group=all.filter(x=>x.i===v.i);const low=group.reduce((a,b)=>a.price<b.price?a:b,v);const high=group.reduce((a,b)=>a.price>b.price?a:b,v);return {low,high,gap:high.price/low.price-1}}).filter(x=>x.gap>=.05&&x.high.book!==x.low.book);
  const discrepancy=spreads.length?'<h4>Diferencias entre casas</h4>'+spreads.map(({low,high,gap})=>'<p>'+esc(high.choice)+': '+fmt(high.price)+' en '+esc(high.book)+' frente a '+fmt(low.price)+' en '+esc(low.book)+' ('+pc(gap)+' de diferencia).</p>').join(''):'';
  const table=all.length?'<details><summary>Ver '+all.length+' precios evaluados</summary><div class="tableScroll"><table><tr><th>Selección</th><th>Casa</th><th>Cuota</th><th>Justa</th><th>EV</th></tr>'+all.map(p=>'<tr><td>'+esc(p.choice)+'</td><td>'+esc(p.book)+'</td><td>'+fmt(p.price)+'</td><td>'+fmt(p.fair)+'</td><td>'+pc(p.ev)+'</td></tr>').join('')+'</table></div></details>':'';
- return '<h3>Picks del encuentro</h3>'+(cards||'<p>'+reason+'</p>')+discrepancy+table+'<details><summary>Criterios de valor y riesgo</summary><p>El distintivo de mayor respaldo exige cuota entre 1.45 y 2.40, probabilidad estimada de 60 %, EV de 5 %, ocho partidos por equipo y ventaja positiva también al restar tres puntos porcentuales a la menor estimación entre las dos ventanas. Son filtros exploratorios. Una discrepancia puede deberse al modelo o a un cambio de alineación o de precio.</p></details>';
+ return '<h3>Picks estadísticos del encuentro</h3>'+(cards||'<p>'+reason+'</p>')+discrepancy+table+'<details><summary>Criterios de valor y riesgo</summary><p>El distintivo de mayor respaldo exige cuota entre 1.45 y 2.40, probabilidad estimada de 60 %, EV de 5 %, ocho partidos por equipo y ventaja positiva también al restar tres puntos porcentuales a la menor estimación entre las dos ventanas. Son filtros exploratorios. Una discrepancia puede deberse al modelo o a un cambio de alineación o de precio.</p></details>';
 }
 function renderLab(e,series){e.refreshQuery?.(series);periodRows=series;let v=series.map(x=>x.slice(0,span)),s=v.map(a=>stats(a.map(r=>r.a))),p=model(e.sport,...v),best=candidates(e,series,span)[0];pick=valid(e)&&best?.ev>0?best:null;
  const keepContext=$('match-context');if(keepContext)$('lab').after(keepContext);
@@ -137,26 +137,32 @@ function renderLab(e,series){e.refreshQuery?.(series);periodRows=series;let v=se
  if(e.sport==='soccer'){const totals=document.createElement('section');totals.id='total-markets';$('advance').before(totals);totals.oninput=ev=>{if(!ev.target.matches('[data-total-offer]'))return;const value=ev.target.valueAsNumber;totals.querySelector('[data-total-verdict]').textContent=value>1?(value>=Number(ev.target.dataset.floor)?'Tu cuota alcanza el precio orientativo de esta línea.':'Tu cuota queda por debajo del precio orientativo.'):'Introduce una cuota decimal mayor que 1.'};totals.innerHTML=marketView(e,series,span)}
  let detailed=series;
  if(e.state==='in')matchLive($('picks').querySelector('[data-live-picks]'),e,series,api);
- const individual=document.createElement('div');$('picks').after(individual);
- function alternatives(groups,players=[]){const rows=shortlist(e,groups,players).filter(r=>!listedPicks.some(p=>p.i<1000&&r.label==='Victoria'&&r.subject===p.choice||p.i>=1000&&['Goles','Puntos totales'].includes(r.label))).slice(0,Math.max(0,3-listedPicks.length));individual.innerHTML=rows.length?'<h3>Recomendaciones en seguimiento</h3>'+watchCards(rows):''}
- alternatives(series);
  if(e.sport==='soccer'&&e.state==='pre'&&Date.parse(e.date)>Date.now()){const form=document.createElement('div');form.id='local-stats-line';$('total-markets').before(form);form.innerHTML=localLineForm();form.oninput=()=>compareLocal(form,e,detailed,span)}
  const form=document.createElement('div');form.id='recent-form';form.innerHTML=formView(e,series);$('advance').after(form);
  const nav=document.createElement('nav');nav.className='matchnav';nav.setAttribute('aria-label','Secciones del partido');
  const links=[['strong-trends','Tendencias'],['picks','Picks'],...(form.textContent?[['recent-form','Racha']]:[]),...(e.sport==='soccer'?[['total-markets','Mercados']]:[]),['match-context','Contexto'],...(feed(e)?[['field-records','Otra fuente']]:[])];
  nav.innerHTML=links.map(([id,label])=>'<a href="#'+id+'">'+label+'</a>').join('');$('lab').prepend(nav);
- const strong=document.createElement('section');strong.id='strong-trends';nav.after(strong);const drawStrong=strongPanel(strong,e,series);
+ const strong=document.createElement('section');strong.id='strong-trends';$('picks').after(strong);const drawStrong=strongPanel(strong,e,series);
  const dock=document.createElement('div');strong.after(dock);
  const updateStrong=(groups,players=[])=>{drawStrong(groups,players);if(!dock.querySelector('fieldset')&&!dock.querySelector('[data-result]')?.textContent)trendDesk(dock,e,groups,Date.parse(e.captureTime||captured),players,api)};
  trendDesk(dock,e,series,Date.parse(e.captureTime||captured),[],api);
  const contextNode=$('match-context');if(contextNode)$('advance').after(contextNode);
  const run=++scoutRun,gen=detailRequest;
  showAdvance(e,series,span,$('advance'),()=>run===scoutRun&&gen===detailRequest);
- if(e.sport==='basketball'&&e.slug==='nba')showNBA(e,series,span,api,()=>run===scoutRun&&gen===detailRequest,$('scouting'),players=>{updateStrong(series,players);alternatives(series,players)});
- if(e.sport==='soccer'&&!e.external)loadScouting(e,series,span,api,()=>run===scoutRun&&gen===detailRequest,$('scouting'),(enriched,players)=>{updateStrong(enriched,players);alternatives(enriched,players);detailed=enriched;e.refreshQuery?.(enriched);const f=$('local-stats-line');if(f&&f.querySelector('[data-q]').value)f.oninput();$('total-markets').innerHTML=marketView(e,enriched,span)});
+ if(e.sport==='basketball'&&e.slug==='nba')showNBA(e,series,span,api,()=>run===scoutRun&&gen===detailRequest,$('scouting'),players=>{updateStrong(series,players)});
+ if(e.sport==='soccer'&&!e.external)loadScouting(e,series,span,api,()=>run===scoutRun&&gen===detailRequest,$('scouting'),(enriched,players)=>{updateStrong(enriched,players);detailed=enriched;e.refreshQuery?.(enriched);const f=$('local-stats-line');if(f&&f.querySelector('[data-q]').value)f.oninput();$('total-markets').innerHTML=marketView(e,enriched,span)});
 }
-async function choose(e){e.captureTime=captured;selected=e;brief=null;let gen=++detailRequest;pick=null;render();$('detail').innerHTML='<div class="hero"><div class="meta">'+esc(e.week?e.league+' · Semana '+e.week:e.league)+' · '+esc(state(e))+'</div>'+e.teams.map(t=>club(t,e)).join('')+'<div class="meta">'+esc(e.venue)+'</div></div><h3>Cuotas del encuentro</h3>'+(e.offers.length?e.offers.map(o=>'<p>'+esc(o.book)+' · '+choices(e).map((n,i)=>esc(n)+' <b>'+(o.prices[i]>1?fmt(o.prices[i]):'—')+'</b>').join(' / ')+'</p>').join('')+'<p>Consulta de ESPN '+esc(stampText(captured))+'. La fuente no indica la hora de emisión de la línea.</p>':'<p>Sin mercado completo publicado por la fuente.</p>')+'<div id="external"></div><div id="lab">Consultando historial…</div><div id="scouting"></div><div id="box"></div>'+(e.link?'<p><a href="'+esc(e.link)+'" target="_blank" rel="noopener">Ficha original · '+(e.source||(e.external?'TheSportsDB':'ESPN'))+'</a></p>':'');
- $('detail').querySelector('.hero').after($('lab'));
+async function choose(e,book=''){e={...e};e.captureTime=captured;selected=e;brief=null;let gen=++detailRequest;pick=null;render();
+ if(e.state==='pre'&&fresh){$('detail').textContent='Consultando líneas de las casas para este partido…';const priced=await houseBoard({...e,offers:e.boardOffers||e.offers});if(gen!==detailRequest)return;e.boardOffers??=e.offers;e.offers=priced.offers}
+ const allLines=e.state==='pre'&&fresh?publishedRows(e):[];
+ const books=[...new Set(allLines.map(x=>x.book))];
+ if(book&&books.includes(book))e.offers=e.offers.filter(o=>o.book===book);else book='';
+ const lines=book?allLines.filter(x=>x.book===book):allLines;
+ const selector=books.length?'<label>Casa de apuestas <select id="pick-house"><option value="">Todas las casas disponibles</option>'+books.map(b=>'<option value="'+esc(b)+'" '+(book===b?'selected':'')+'>'+esc(b)+'</option>').join('')+'</select></label>':'';
+
+ $('detail').innerHTML='<div class="hero"><div class="meta">'+esc(e.week?e.league+' · Semana '+e.week:e.league)+' · '+esc(state(e))+'</div>'+e.teams.map(t=>club(t,e)).join('')+'<div class="meta">'+esc(e.venue)+'</div></div><h3>Líneas publicadas por casa</h3>'+selector+(lines.length?'<table><tr><th>Mercado y selección</th><th>Casa</th><th>Cuota</th></tr>'+lines.map(x=>row(esc(x.label),esc(x.book),fmt(x.price))).join('')+'</table><p>Consulta vía ESPN · '+esc(stampText(e.captureTime))+'. La disponibilidad puede variar según país y casa.</p>':'<p>Sin líneas previas disponibles para este encuentro en las fuentes consultadas.</p>')+'<div id="external"></div><div id="lab">Consultando historial…</div><div id="scouting"></div><div id="box"></div>'+(e.link?'<p><a href="'+esc(e.link)+'" target="_blank" rel="noopener">Ficha original · '+(e.source||(e.external?'TheSportsDB':'ESPN'))+'</a></p>':'');
+ if($('pick-house'))$('pick-house').onchange=ev=>choose({...e,offers:e.boardOffers||e.offers},ev.target.value);
+ $('external').before($('lab'));
  if(['soccer','football','basketball'].includes(e.sport)){const q=document.createElement('section');q.className='marketquery';$('lab').before(q);e.refreshQuery=attachQuery(e,q,()=>brief)}
  if(e.sport==='soccer'){const h=document.createElement('p');h.id='ref-head';$('detail').querySelector('.hero').append(h);refreshRef(e);official(e,()=>{refreshRef(e);if(e===selected&&brief&&$('match-context'))$('match-context').innerHTML=contextView(brief,e)})}
  const context=document.createElement('div');context.id='match-context';$('lab').after(context);context.setAttribute('aria-live','polite');context.innerHTML=contextView(null,e);
