@@ -1,0 +1,336 @@
+import assert from 'node:assert/strict';
+import {decimal,stats,model,evaluate,samples} from './web/model.mjs';
+assert.equal(decimal(-200),1.5);assert.equal(decimal(150),2.5);assert.equal(decimal(null),null);
+assert.equal(stats([1,2,3,4]).median,2.5);
+let a=Array.from({length:8},(_,i)=>({a:2*(i%3),b:i%2}));
+for(let sport of ['soccer','basketball']){let p=model(sport,a,a);assert.ok(Math.abs(p.reduce((x,y)=>x+y)-1)<1e-9);assert.ok(Math.abs(p[0]-p.at(-1))<1e-9)}
+assert.equal(model('tennis',a,a),null);assert.equal(model('soccer',[],a),null);
+assert.equal(evaluate([.5,.5],[2,2])[0].ev,0);
+const c={status:{type:{completed:true}},competitors:[{id:'1',score:{value:2}},{id:'2',score:{value:1}}]};
+assert.equal(samples({events:[{date:'2026-11-30',competitions:[c]},{date:'2026-11-28',competitions:[c]}]},'1','2026-11-29').length,1);
+console.log('Pruebas de cuotas, muestras temporales y modelos aprobadas.');
+import {nflProjection,addDays} from './web/model.mjs';
+import {matchReport} from './web/report.mjs';
+const sample=a.map(t=>({...t,a:t.a+20,b:t.b+18}));
+const nfl=nflProjection(sample,sample);
+assert.ok(nfl.tie>0&&nfl.tie<1);
+assert.ok(Math.abs(nfl.conditional[0]-.5)<1e-9);
+assert.equal(nfl.margin,0);
+assert.equal(nflProjection([],sample),null);
+assert.equal(addDays('2026-11-30',6),'2026-12-06');
+assert.ok(matchReport({sport:'football',teams:[{name:'A'},{name:'B'}],offers:[]},[sample,sample],5).some(x=>x.includes('Proyección de puntos')));
+import {compareMarkets,totalResult} from './web/markets.mjs';
+import {extractGame,summarize} from './web/football.mjs';
+const marketEvent={sport:'soccer',teams:[{name:'Local'},{name:'Visitante'}],offers:[{book:'Casa de prueba',prices:[null,null,null],totalMarket:{line:2.5,prices:[2,2]}}]};
+const values=Array.from({length:10},()=>({a:1,b:1}));
+const prices=compareMarkets(marketEvent,[values,values],10);
+assert.equal(prices.length,2);
+const under=prices.find(p=>p.i%2===1);
+assert.ok(under.backed);assert.ok(totalResult(under.i,2));assert.ok(!totalResult(under.i,3));
+assert.equal(compareMarkets(marketEvent,[[],values],10).length,0);
+const small=summarize([{one:{metrics:{totalShots:0},players:[]},two:{metrics:{},players:[]}},null],'one');
+assert.equal(small.figures.find(x=>x.key==='totalShots').avg,0);
+assert.equal(small.figures.find(x=>x.key==='totalShots').allowed,null);
+assert.equal(extractGame({}),null);
+import {extractPlayers,evaluateLine} from './web/basketball.mjs';
+const game={header:{competitions:[{status:{type:{completed:true}}}]},boxscore:{players:[{team:{id:'12'},statistics:[{labels:['3PT','MIN','REB','PTS','AST'],athletes:[
+ {athlete:{id:'100',displayName:'Test'},stats:['2-5','30:30','4','20','7'],starter:true},
+ {athlete:{id:'101'},stats:['0-0','0','0','0','0'],didNotPlay:true}
+]}]}]}};
+const playing=extractPlayers(game)['12'];
+assert.equal(playing.length,1);assert.equal(playing[0].min,30.5);assert.equal(playing[0].pra,31);assert.equal(playing[0].three,2);
+assert.equal(evaluateLine([...playing,{pts:null},{pts:0}], 'pts',19.5).n,2);
+assert.equal(evaluateLine(playing,'pts',19.5).k,1);
+import {matchupTrends,historyRows} from './web/matchup.mjs';
+const makeHistory=(own,allowed)=>Array.from({length:10},(_,i)=>({own:{totalShots:own},allowed:{totalShots:allowed},home:i%2===0}));
+const fixture=matchupTrends([makeHistory(17,7),makeHistory(7,17)]);
+assert.equal(fixture.find(x=>x.side===0).line,16.5);
+assert.equal(fixture.find(x=>x.side===1).line,6.5);
+assert.equal(matchupTrends([makeHistory(17,7),makeHistory(7,4)]).some(x=>x.side===0),false);
+assert.equal(matchupTrends([makeHistory(17,7),[]]).length,0);
+const baseRecord={game:{id:'21',date:'2026-11-05T00:00Z'},data:{a:{metrics:{totalShots:0}},b:{metrics:{totalShots:7}}}};
+const filtered=historyRows([baseRecord,baseRecord,{...baseRecord,game:{id:'22',date:'2027-01-01T00:00Z'}}],'a','2026-12-02T00:00Z');
+assert.equal(filtered.length,1);assert.equal(filtered[0].own.totalShots,0);assert.equal(filtered[0].allowed.totalShots,7);
+import {facts,contextView,reasoning} from './web/briefing.mjs';
+const contextEvent={sport:'soccer',teams:[{id:'10',name:'A'},{id:'20',name:'B'}]};
+const brief=facts(contextEvent,{gameInfo:{officials:[{displayName:'Ref A'}]},rosters:[{team:{id:'10'},roster:[{starter:true,athlete:{displayName:'Player A'}}]}],header:{competitions:[{isFinal:true}]}});
+assert.equal(brief.stakes,'Final');assert.deepEqual(brief.refs,['Ref A']);assert.deepEqual(brief.teams[0].starters,['Player A']);assert.ok(contextView(brief,contextEvent).includes('Titulares pendientes'));
+assert.ok(reasoning({i:0,e:contextEvent},[[{a:2,b:0}],[{a:2,b:0}]],10,brief).evidence.includes('B: 0 de 1 derrotas'));
+assert.ok(!compareMarkets({...marketEvent,offers:[{book:'Test',prices:[8,8,8]}]},[values,values],10).some(x=>x.backed));
+import {csvRows,matchRow,quotes,consensus,historical} from './web/pricefiles.mjs';
+import {earlyLines} from './web/advance.mjs';
+const mapped={sport:'soccer',slug:'eng.1',date:'2026-12-02T19:30:00Z',teams:[{name:'Manchester City'},{name:'Leeds United'}]};
+const fixtureRows=csvRows('Div,Date,HomeTeam,AwayTeam,Referee,B365H,B365D,B365A\r\nE0,02/12/2026,Man City,Leeds,"C Kavanagh",1.62,4.20,5.00\r\n');
+assert.equal(matchRow(fixtureRows,mapped).Referee,'C Kavanagh');
+assert.equal(matchRow(fixtureRows,{...mapped,teams:[...mapped.teams].reverse()}),null);
+assert.deepEqual(quotes(fixtureRows[0])[0].prices,[1.62,4.2,5]);
+assert.equal(consensus([{book:'A',prices:[2]},{book:'B',prices:[1.6]},{book:'C',prices:[1.8]}],0,'A'),(1.6+1.8)/2);
+assert.equal(earlyLines(mapped,[[],[]],10).length,0);
+const ahead=earlyLines(mapped,[Array(10).fill({a:2,b:0}),Array(10).fill({a:0,b:2})],10);
+assert.ok(ahead.some(x=>x.enough&&x.label.includes('Manchester City')));
+assert.ok(!ahead.some(x=>x.enough&&x.floor>2.4));
+
+import {mergeGames,csvGames} from './web/coverage.mjs';
+import {matchMarkets,marketView} from './web/totals.mjs';
+{
+ const e={date:'2026-12-02T20:00:00Z',slug:'eng.1',teams:[{name:'Manchester City'},{name:'Leeds United'}]};
+ const csv={Div:'E0',Date:'01/12/2026',HomeTeam:'Man City',AwayTeam:'Leeds',FTHG:'2',FTAG:'0',HY:'1',AY:'2',HC:'4',AC:''};
+ const a=csvGames([csv,{...csv,Date:'02/12/2026'}],e,0);
+ assert.equal(a.length,1);assert.equal(a[0].totals.yellow,3);assert.equal(a[0].totals.corners,undefined);
+ const merged=mergeGames([{...a[0],id:'123',totals:undefined}],a);
+ assert.equal(merged.length,1);assert.equal(merged[0].totals.yellow,3);assert.equal(merged[0].id,'123');
+ const b=csvGames([csv],e,1);assert.equal(b[0].a,0);
+ const sets=[Array(10).fill(a[0]),Array(10).fill(b[0])];
+ const t=matchMarkets(sets,10);
+ assert.equal(t.find(x=>x.key==='yellow').eligible,true);
+ assert.deepEqual(t.find(x=>x.key==='corners').counts,[0,0]);
+ assert.equal(t.find(x=>x.key==='both').title,'Ambos marcan · no');
+ assert.ok(marketView({...e,state:'pre',date:'2099-01-01'},sets,10).includes('data-total-offer'));
+}
+import {board,lineAlerts,priceReport} from './web/booklines.mjs';
+{
+ const offers=board({'B365>2.5':'2.20','B365<2.5':'1.8','P>2.5':'2','P<2.5':'1.85','BW>2.5':'2.01','BW<2.5':'1.84'});
+ const best=lineAlerts(offers).find(r=>r.key==='t2.5/0');assert.equal(best.alert,true);assert.equal(best.count,3);
+ offers[2].totalMarket.line=3.5;assert.equal(lineAlerts(offers).find(r=>r.key==='t2.5/0').alert,false);
+ assert.ok(priceReport({sport:'soccer',teams:[{name:'Local'},{name:'Visita'}]},[[],[]],10,offers,'archivo').includes('Faltan tres casas'));
+ const custom=matchMarkets([Array(10).fill({a:2,b:1}),Array(10).fill({a:0,b:1})],10,{key:'goals',line:2.5,over:false})[0];
+ assert.deepEqual(custom.hits,[0,10]);assert.equal(custom.eligible,false);
+}
+
+import {validateLeague} from './web/validation.mjs';
+{
+ const row={Div:'E0',HomeTeam:'A',AwayTeam:'B',FTHG:'1',FTAG:'0',B365H:'2',B365D:'3',B365A:'4'};
+ const rows=Array.from({length:7},(_,i)=>({...row,Date:'0'+(i+1)+'/10/2026'}));
+ const base=validateLeague(rows,'E0','2026-10-07',5);
+ assert.equal(base.count,1);
+ assert.ok(base.model>=0&&base.market<2);
+ assert.deepEqual(validateLeague([...rows,rows[5]],'E0','2026-10-07',5),base);
+ rows[6].FTAG='7';assert.deepEqual(validateLeague(rows,'E0','2026-10-07',5),base);
+ const other={date:'2026-10-01',home:true,rival:'B',a:1,b:0};
+ assert.equal(mergeGames([other],[{...other,rival:'C',totals:{corners:2}}]).length,2);
+}
+{
+ const {default:worker}=await import('./worker.mjs');
+ const prefixes=[];
+ const bucket={async list({prefix}){prefixes.push(prefix);return {objects:[]}}};
+ const req=key=>worker.fetch(new Request('https://test.invalid/api/ledger',{headers:key?{'X-Pick-Device':key}:{}}),{BUCKET:bucket});
+ assert.equal((await req()).status,403);assert.equal(prefixes.length,0);
+ for(const key of ['a','b','a'])assert.equal((await req(key.repeat(64))).status,200);
+ assert.notEqual(prefixes[0],prefixes[1]);assert.equal(prefixes[0],prefixes[2]);
+}
+
+import {archiveRows,feed,formView} from './web/field.mjs';
+{
+ const e={date:'2026-12-04',sport:'soccer',slug:'fifa.worldq.conmebol',teams:[{name:'Bolivia'},{name:'Brazil'}]};
+ assert.equal(feed(e),'international');assert.equal(feed({...e,slug:'fifa.friendly.w'}),null);
+ const game={date:'2026-12-01',home_team:'Brazil',away_team:'Bolivia',home_score:'0',away_score:'0',neutral:'TRUE',tournament:'Friendly'};
+ const results=archiveRows(e,[game,{...game,date:e.date},{...game,home_score:''}],feed(e));
+ assert.equal(results[0].length,1);assert.equal(results[0][0].neutral,true);
+ assert.ok(formView(e,results).includes('Brazil'));assert.ok(!formView(e,results).includes('por partido (n='));
+}
+import {strongLines} from './web/strong.mjs';
+{
+ const e={sport:'soccer',teams:[{name:'A'},{name:'B'}]}, logs=Array.from({length:11},(_,i)=>({date:'2026-10-'+String(20-i).padStart(2,'0'),rival:'X',a:i<8?2:0,b:1,totals:{corners:i<9?11:5}}));
+ const lines=strongLines(e,[logs,[]]);
+ assert.equal(lines.find(x=>x.label==='Victoria').hits,8);
+ assert.equal(lines.find(x=>x.label==='Córners').hits,9);
+ assert.equal(strongLines(e,[logs.slice(0,9),[]]).length,0);
+ const missing=logs.map((g,i)=>i===4?{...g,totals:{}}:g);
+ assert.ok(!strongLines(e,[missing,[]]).some(x=>x.label==='Córners'));
+ assert.equal(strongLines(e,[logs.map((g,i)=>({...g,a:i<7?2:0})),[]]).some(x=>x.label==='Victoria'),false);
+ const player={name:'P',team:'B',logs:logs.slice(0,10).map((g,i)=>({...g,pts:i<9?32:3}))};
+ assert.equal(strongLines({...e,sport:'basketball'},[[],[]],[player]).find(x=>x.label==='Puntos').hits,9);
+}
+
+import {parseMarket,describe,queryReport} from './web/query.mjs';
+{
+ const e={sport:'soccer',state:'pre',date:'2099-01-01',teams:[{name:'Galatasaray',short:'GAL'},{name:'Çaykur Rizespor',short:'RIZ'}]};
+ const q=parseMarket('Galatasaray remate a puerta 7.5 cuota 1,85',e);
+ assert.deepEqual([q.side,q.key,q.line,q.price,q.over],[0,'target',7.5,1.85,true]);
+ assert.equal(parseMarket('Rizespor menos de 7,5 tiros a portería',e).side,1);
+ assert.equal(parseMarket('partido córners menos de 9.5',e).over,false);
+ assert.throws(()=>parseMarket('Inter remates a puerta 7.5',e));
+ const series=[0,1].map(i=>Array.from({length:10},(_,k)=>({date:'2026-11-20',rival:'Otro',home:!i,totals:{target:13},forTeam:{target:i?4:k<8?8:6}})));
+ assert.deepEqual(describe(q,series).map(x=>x.h),[8,10]);
+ assert.ok(queryReport(e,q,series,null).includes('Sí tiene respaldo'));
+ series[1][0].totals={};assert.ok(queryReport(e,q,series,null).includes('Evidencia incompleta'));
+}
+
+import {playing as stillPlaying,fraction,liveLines,vipLines} from './web/desks.mjs';
+{
+ const e={sport:'soccer',teams:[{name:'Galatasaray',score:'1'},{name:'Rizespor',score:'0'}],offers:[],state:'in',detail:"42'",displayClock:"42'"};
+ assert.equal(parseMarket('tu crees q el Galatasaray haga ocho tiros al arco hoy?',e).line,7.5);
+ assert.equal(parseMarket('Galatasaray mas de 8 remates',e).line,8.5);
+ assert.equal(parseMarket('Galatasaray remates a puerta',e).suggested,true);
+ assert.equal(parseMarket('Menos de tres goles en el partido?',e).line,2.5);
+ assert.equal(fraction(e),42/90);assert.equal(stillPlaying({...e,detail:'Halftime'}),false);
+ const g=[0,1].map(()=>Array.from({length:10},()=>({a:2,b:1})));
+ const lines=liveLines(e,g);assert.ok(lines.length>=2);assert.ok(lines.every(p=>!p.value&&p.floor>1));
+ const p=lines[0],offer={book:'Example',inPlay:false,totalMarket:{line:p.line,prices:[4,4]}};
+ assert.ok(liveLines({...e,offers:[offer]},g).every(p=>!p.value));
+ assert.ok(liveLines({...e,offers:[{...offer,inPlay:true}]},g).some(p=>p.value));
+ assert.equal(vipLines(e,g).length,0);
+}
+
+import {sportsEvents,unionRows} from './web/globalboard.mjs';
+{
+ const row={idEvent:'765',idLeague:'4358',strLeague:'Norway',strTimestamp:'2026-12-05T01:00:00',strHomeTeam:'Leeds United',strAwayTeam:'Hull City',intHomeScore:'0',intAwayScore:'1',strStatus:'2H'};
+ const extra=sportsEvents([row],'2026-12-04');assert.equal(extra[0].state,'in');assert.equal(extra[0].id,'db-765');
+ assert.equal(sportsEvents([row],'2026-12-05').length,0);
+ const main={...extra[0],id:'123',external:false,teams:[{name:'Leeds'},{name:'Hull City'}]};
+ assert.equal(unionRows([main,main],extra).length,1);
+ assert.equal(unionRows([main],[{...extra[0],date:'2026-12-06T01:00:00Z'}]).length,2);
+}
+
+{
+ const {shortlist}=await import('./web/individual.mjs');
+ const {vipLines}=await import('./web/desks.mjs');
+ const event={sport:'soccer',state:'pre',date:new Date(Date.now()+86400000).toISOString(),teams:[{name:'Local'},{name:'Visita'}],offers:[]};
+ const groups=[0,1].map(side=>Array.from({length:10},()=>({a:side?1:3,b:side?3:1})));
+ const signals=shortlist(event,groups);
+ if(signals.length<2||new Set(signals.map(x=>x.label)).size!==signals.length||vipLines(event,groups).length)throw Error('Seguimiento sin cuotas');
+ const withPrices={...event,offers:['A','B','C'].map((book,i)=>({book,prices:[i?1.45:1.55,5.5,8],totalMarket:{line:2.5,prices:[i?1.46:1.55,2.6]}}))};
+ const vip=vipLines(withPrices,groups);
+ if(vip.length!==2||!vip.every(x=>x.alert&&x.book==='A'))throw Error('Dos picks con precios comparables: '+JSON.stringify(vip.map(x=>[x.choice,x.ev,x.alert,x.book])));
+ if(shortlist(event,groups.map(g=>g.slice(1))).length)throw Error('Historial incompleto');
+}
+
+{
+ const {extraTennis,tennisDay}=await import('./web/tennis.mjs');
+ const {rankLines}=await import('./web/trenddesk.mjs');
+ const {strongLines}=await import('./web/strong.mjs');
+ const timestamp=Date.parse('2026-12-05T02:00:00Z');
+ const match={id:777,startTimestamp:timestamp/1000,homeTeam:{id:1,name:'Luz'},awayTeam:{id:2,name:'Sol'},tournament:{name:'ITF W15',category:{name:'ITF Women'}},status:{type:'inprogress'},homeScore:{period1:6},awayScore:{period1:3}};
+ const rows=extraTennis({events:[match]},'2026-12-04','otros');
+ if(rows.length!==1||rows[0].teams[0].sets[0]!==6||rows[0].state!=='in')throw Error('Tenis ITF en horario boliviano');
+ const merged=await tennisDay('2026-12-04','all',async()=>{throw Error()},async()=>({events:[match]}));
+ if(merged.rows.length!==1||!merged.coverage.includes('parcial'))throw Error('Tenis sin ESPN');
+ const event={sport:'soccer',state:'pre',date:new Date(Date.now()+86400000).toISOString(),teams:[{name:'Local',score:1},{name:'Visita',score:0}],offers:[],displayClock:"50'"};
+ const hist=[0,1].map(()=>Array.from({length:10},()=>({a:2,b:1,totals:{corners:9,yellow:5}})));
+ const inventory=strongLines(event,hist,[],true);
+ const offers=['Goles','Córners','Amarillas'].map((label,i)=>({market:inventory.findIndex(x=>x.label===label),book:['MiCasino.com','MetaBet','1xBet'][i],over:true,line:[2.5,8.5,4.5][i],price:1.7}));
+ if(rankLines(event,hist,inventory,offers,Date.now()).length!==3||rankLines(event,hist,inventory,[{...offers[1],line:9.5}],Date.now()).length)throw Error('Evaluación de líneas exactas');
+ const live={...event,state:'in'},market=[{category:'Partido',label:'Goles'}],offer=[{market:0,book:'MetaBet',over:false,line:3.5,price:2.1}];
+ if(!rankLines(live,hist,market,offer,Date.now()).length||rankLines(live,hist,market,offer,Date.now()-91000).length)throw Error('Comparación en vivo y caducidad');
+}
+{
+ const {vipEvidence,vipTargets}=await import('./web/vipcheck.mjs');
+ const {strongLines}=await import('./web/strong.mjs');
+ const {rankLines}=await import('./web/trenddesk.mjs');
+ const e={state:'pre',sport:'soccer',date:new Date(Date.now()+3600000).toISOString(),teams:[{name:'A'},{name:'B'}],offers:[]};
+ const groups=[0,1].map(()=>Array.from({length:10},()=>({a:1,b:1,totals:{corners:11,yellow:5,offsides:3}})));
+ const inventory=strongLines(e,groups,[],true),targets=vipTargets(e,groups,strongLines(e,groups),inventory);
+ assert.ok(targets.some(r=>r.label==='Córners'));
+ assert.equal(vipEvidence([[false,false,...Array(8).fill(true)]]),null);
+ const offer={book:'MetaBet',line:10.5,over:true,market:inventory.findIndex(x=>x.label==='Córners'),price:1.7};
+ assert.equal(rankLines(e,groups,inventory,[offer],0,Date.now(),true).length,1);
+ assert.equal(rankLines(e,groups,inventory,[{...offer,price:1.46}],0,Date.now(),true).length,0);
+ const incomplete=inventory.filter(x=>!(x.label==='Córners'&&x.subject==='B'));
+ assert.ok(!vipTargets(e,groups,strongLines(e,groups),incomplete).some(r=>r.label==='Córners'));
+}
+{
+ const {readSignal,valueAt,marketSignal}=await import('./web/pulse.mjs');
+ const now=Date.now(),at=new Date(now-2000).toISOString();
+ const e={id:'4',sport:'basketball',teams:[{id:'a'},{id:'b'}],offers:[]};
+ const c={id:'4',status:{period:4,type:{state:'in',name:'STATUS_IN_PROGRESS'}},competitors:[{id:'a',homeAway:'home',score:'80'},{id:'b',homeAway:'away',score:'99'}]};
+ const play={id:'p',period:{number:4},homeScore:80,awayScore:99,wallclock:at,text:'Tiro de tres'};
+ const d={header:{competitions:[c]},plays:[play],winprobability:[{playId:'p',homeWinPercentage:.06}]};
+ assert.equal(readSignal(e,d,now).side,1);assert.ok(valueAt(.94,1.2));assert.ok(valueAt(.70,1.6));assert.ok(!valueAt(.94,1.1));
+ assert.equal(readSignal(e,d,now+90000),null);assert.equal(readSignal(e,{...d,plays:[{...play,awayScore:96}]},now),null);
+ assert.equal(readSignal(e,{...d,winprobability:[{playId:'old',homeWinPercentage:.99}]},now).side,-1);
+ const o={book:'A',quoteTime:new Date(now).toISOString(),inPlay:true,prices:[1.04,21]};
+ assert.equal(marketSignal({...e,offers:[o,o]},now-2000,now),null);
+ assert.equal(marketSignal({...e,offers:[o,{...o,book:'B'}]},now-2000,now).side,0);
+}
+{
+ const {snapshot,paceRead}=await import('./web/pace.mjs');
+ const e={id:'pace1',sport:'soccer',teams:[{id:1},{id:2}]};
+ const c={id:e.id,status:{period:2,displayClock:"60'",type:{state:'in'}},competitors:[{id:1,score:'1'},{id:2,score:'0'}]};
+ const teams=[1,2].map(id=>({team:{id},statistics:[{name:'wonCorners',displayValue:'4'}]}));
+ const d={header:{competitions:[c]},boxscore:{teams}};
+ const a=snapshot(e,d,1000);assert.equal(a.rows[0].total,8);
+ const line=paceRead(a,a.rows[0],9.5);assert.equal(line.need,2);assert.equal(line.remaining,30);assert.ok(line.p>.5&&line.p<.90);
+ c.status.displayClock="65'";teams[0].statistics[0].displayValue='6';
+ const b=snapshot(e,d,301000);assert.equal(paceRead(b,b.rows[0],11.5).delta,2);
+ assert.equal(paceRead(b,b.rows[0],9.5),null);
+ teams[1].statistics=[];assert.ok(!snapshot(e,d,302000).rows.some(r=>r.key==='wonCorners'));
+ c.status.type.state='post';assert.equal(snapshot(e,d),null);
+}
+
+// A reader is halfway through B while A grows and a new game arrives before B in the feed.
+{
+ const {mergeCards}=await import('./web/reading.mjs');
+ let scroll=130;
+ globalThis.innerHeight=160;
+ globalThis.window={scrollBy:({top})=>{scroll+=top}};
+ const list={children:[],append(x){this.children.push(x)}};
+ function card(key,height,editing=false){
+  const self={dataset:{match:key},height,getBoundingClientRect(){const i=list.children.indexOf(self),top=list.children.slice(0,i).reduce((s,c)=>s+c.height,0)-scroll;return {top,bottom:top+height}},
+   matches:()=>editing,querySelector:()=>null,remove(){list.children.splice(list.children.indexOf(self),1)},replaceWith(next){list.children.splice(list.children.indexOf(self),1,next)}};
+  return self;
+ }
+ const reading=card('B',200,true);
+ list.children=[card('A',100),reading,card('finished',180)];
+ mergeCards(list,{children:[card('C',60),card('B',165),card('A',150)]});
+ assert.deepEqual(list.children.map(c=>c.dataset.match),['A','B','C']);assert.equal(list.children[1],reading);
+ assert.equal(reading.getBoundingClientRect().top,-30);assert.equal(scroll,180);
+ delete globalThis.window;delete globalThis.innerHeight;
+}
+{
+ const {currentOffers}=await import('./web/house.mjs');
+ const {topVip}=await import('./web/desks.mjs');
+ const now=Date.now(),event={sport:'soccer',offers:[]},price={provider:{name:'Casa'},isLive:true,lastUpdated:new Date(now).toISOString(),overUnder:2.5,overOdds:120,underOdds:-145};
+ assert.equal(currentOffers(event,[price],now)[0].totalMarket.prices[0],2.2);
+ assert.equal(currentOffers(event,[{...price,isLive:false},{...price,isSuspended:true},price],now+90001).length,0);
+ const row=(id,adjusted,price)=>({p:{e:{id,sport:'soccer',date:new Date(now+3600000).toISOString()},adjusted,price}});
+ assert.deepEqual(topVip([row('a',.1,1.85),row('b',.15,1.75),row('a',.16,1.8),row('c',.2,1.40)]).map(x=>x.p.e.id),['a','b']);
+}
+{
+ const {vipLines,topVip,watchLine}=await import('./web/desks.mjs');
+ const e={id:'m',sport:'soccer',state:'pre',date:new Date(Date.now()+86400000).toISOString(),teams:[{name:'Local'},{name:'Visita'}],offers:[{book:'Casa',prices:[1.55,5.5,8],totalMarket:{line:2.5,prices:[1.55,2.6]}}]};
+ const groups=[0,1].map(side=>Array.from({length:8},()=>({a:side?1:3,b:side?3:1})));
+ const picks=vipLines(e,groups);assert.ok(picks.length);assert.deepEqual(picks[0].counts,[8,8]);
+ assert.equal(vipLines(e,groups.map(s=>s.slice(1))).length,0);
+ const pending=watchLine({...e,offers:[]},groups.map(s=>[...s,...s.slice(0,2)]));assert.ok(pending?.pending&&pending.floor>1.40);
+ const ranked=topVip([{p:{...pending,e:{...e,id:'other'}}},{p:picks[0]}]);assert.equal(ranked[0].p,picks[0]);assert.equal(ranked.length,2);
+}
+
+{
+ const {fraction}=await import('./web/live.mjs');
+ assert.equal(fraction({sport:'basketball',slug:'wnba',period:2,displayClock:'05:00',state:'in'}),.375);
+ assert.equal(fraction({sport:'basketball',slug:'wnba',period:2,displayClock:'11:00',state:'in'}),null);
+}
+{
+ const {timeBand,boardRange,extraFootball,sportsEvents,unionRows}=await import('./web/globalboard.mjs');
+ const date='2026-12-07',teams=[{id:1,name:'Local'},{id:2,name:'Visitante'}],tournament={id:555,country:'Japón',name:'Copa'};
+ const match=(id,iso)=>({id,startTimestamp:Date.parse(iso)/1000,status:'notstarted',teams,tournament});
+ const incoming=[match(10,'2026-12-07T03:59Z'),match(11,'2026-12-07T04:00Z'),match(12,'2026-12-07T10:00Z'),match(13,'2026-12-08T03:59Z'),match(14,'2026-12-08T04:00Z')];
+ const local=extraFootball(incoming,date);
+ assert.deepEqual(local.map(e=>e.id),['sf-11','sf-12','sf-13']);
+ assert.deepEqual(local.map(e=>timeBand(e.date)),[0,1,3]);
+ assert.equal(boardRange('2027-01-01'),'20261231-20270102');
+ const db=sportsEvents([{idEvent:15,idLeague:1,strLeague:'Copa',strHomeTeam:'Local',strAwayTeam:'Visitante',dateEvent:'2026-12-08',strTime:'03:59:00',strStatus:'NS'}],date);
+ assert.equal(db.length,1);assert.equal(unionRows([],local.concat(db)).length,3);
+ assert.equal(extraFootball([{...incoming[1],startTimeTBD:true}],date)[0].timePending,true);
+}
+{
+ const {fotmobDay,openMatches}=await import('./web/calendars.mjs');
+ const date='2026-12-06';
+ const actual={matchID:84900,matchDateTimeUTC:'2026-12-06T15:30:00Z',leagueId:4939,leagueName:'3. Liga 2026/2027',team1:{teamName:'MSV Duisburg'},team2:{teamName:'SV Waldhof Mannheim'},matchIsFinished:true,matchResults:[{resultTypeID:1,pointsTeam1:1,pointsTeam2:0},{resultTypeID:2,pointsTeam1:3,pointsTeam2:1}]};
+ const [match]=openMatches([actual],date);assert.equal(match.state,'post');assert.deepEqual(match.teams.map(t=>t.score),[3,1]);
+ assert.equal(openMatches([actual],'2026-12-07').length,0);
+ const fm=fotmobDay([{id:18,name:'Copa',matches:[{id:8,status:{utcTime:'2026-12-07T02:00:00Z',finished:true},home:{name:'Local',score:1},away:{name:'Visitante',score:0}}]}],date);
+ assert.equal(fm[0].state,'post');assert.equal(fm[0].source,'FotMob');
+ const [unscheduled]=sportsEvents([{idEvent:9,strHomeTeam:'A',strAwayTeam:'B',dateEvent:date}],date);
+ assert.equal(unscheduled.timePending,true);assert.equal(unscheduled.state,'unknown');
+}
+{
+ const {liveChoices}=await import('./web/trenddesk.mjs');
+ const now=Date.now(), e={sport:'soccer',state:'in',teams:[{name:'A'},{name:'B'}],offers:[]};
+ const sample={now,length:90,elapsed:60,rows:[{key:'wonCorners',label:'Córners',total:8},{key:'totalShots',label:'Remates',total:12},{key:'score',label:'Goles',total:3}]};
+ const rows=liveChoices(e,[[],[]],sample,null,now);assert.equal(rows.length,3);assert.ok(rows.every(r=>!r.value&&!r.price));
+ const price={book:'Casa',inPlay:true,quoteTime:new Date(now).toISOString(),totalMarket:{line:3.5,prices:[2.6,1.5]}};
+ const priced=liveChoices({...e,offers:[price]},[[],[]],sample,null,now);
+ assert.ok(priced.some(r=>r.value&&r.price===2.6&&r.title.includes('3.5')));
+ assert.equal(liveChoices(e,[[],[]],sample,null,now+90000).length,0);
+}
