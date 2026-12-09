@@ -20,6 +20,8 @@ export function currentOffers(e,records,now=Date.now()){
 }
 const cache=new Map();
 export async function houseBoard(e,extra=[]){
+ const regional=e.state==='pre'&&e.teams?.length===2?fetch('/api/regional-lines?'+new URLSearchParams({home:e.teams[0].name,away:e.teams[1].name,sport:e.sport,date:e.date}),{signal:AbortSignal.timeout(8500)}).then(r=>r.ok?r.json():{}).catch(()=>({})):Promise.resolve({});
+
  const key=[e.sport,e.slug,e.event,e.id].join('/');
  let items=[];
  if(!e.external&&/^\d+$/.test(e.event)&&/^\d+$/.test(e.id)){
@@ -31,7 +33,8 @@ export async function houseBoard(e,extra=[]){
   }
   items=await cache.get(key).data;
  }
- return {...e,offers:e.state==='pre'?pregameOffers(e,[...extra,...items]):currentOffers(e,[...extra,...items])};
+ const local=await regional;
+ return {...e,props:local.props||[],offers:e.state==='pre'?pregameOffers({...e,offers:[...(e.offers||[]),...(local.offers||[])]},[...extra,...items]):currentOffers(e,[...extra,...items])};
 }
 
 export function pregameOffers(event,records,now=Date.now()){

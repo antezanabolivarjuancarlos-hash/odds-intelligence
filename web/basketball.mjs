@@ -77,15 +77,24 @@ export async function showNBA(e,series,span,api,active,el,onStrong){
  const recentReport=inj?.timestamp&&Math.abs(Date.now()-Date.parse(inj.timestamp))<86400000;
  const leads=[];
  for(const p of players){
-  if(!pre||!recentReport||!p.member||p.flag||p.logs.length<5||p.minutes<20||Date.parse(e.date)-Date.parse(p.logs[0].date)>7*86400000||mean(p.logs.slice(0,3),'min')<.8*p.minutes)continue;
+  if(!pre||p.flag||(!p.member&&[r0,r1].every(r=>r?.athletes?.length))||p.logs.length<5||p.minutes<20||Date.parse(e.date)-Date.parse(p.logs[0].date)>7*86400000||mean(p.logs.slice(0,3),'min')<.8*p.minutes)continue;
   for(const [key,lines] of Object.entries({pts:[14.5,19.5,24.5,29.5],reb:[4.5,6.5,8.5],ast:[3.5,5.5,7.5],three:[1.5,2.5,3.5],pra:[24.5,29.5,34.5]})){
-   const options=lines.map(line=>({line,...evaluateLine(p.logs,key,line)})).filter(v=>v.n>=5&&v.rate>=.70&&v.floor);
-   if(options.length)leads.push({p,key,...options.at(-1)});
+   const normal=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+   const matched=(e.props||[]).filter(q=>q.stat===key&&normal(q.player)===normal(p.name)&&Date.now()-Date.parse(q.quoteTime)<3600000);
+   if(matched.length){
+    for(const q of matched)for(const [i,price] of q.prices.entries()){
+     const v=evaluateLine(i?p.logs.map(g=>({...g,[key]:Number.isFinite(g[key])?-g[key]:null})):p.logs,key,i?-q.line:q.line);
+     if(v?.n>=5&&v.rate>=.6&&v.floor)leads.push({p,key,...v,line:q.line,under:i,price,book:q.book});
+    }
+   }else{
+    const options=lines.map(line=>({line,...evaluateLine(p.logs,key,line)})).filter(v=>v.n>=5&&v.rate>=.70&&v.floor);
+    if(options.length)leads.push({p,key,...options.at(-1)});
+   }
   }
  }
- leads.sort((a,b)=>a.floor-b.floor||b.n-a.n);
+ leads.sort((a,b)=>Number(!!b.price)-Number(!!a.price)||a.floor-b.floor||b.n-a.n);
  const top=leads.filter((x,i)=>leads.findIndex(y=>y.p.id===x.p.id)===i).slice(0,3);
- const cards=top.map(x=>'<article class="offercard"><b>'+esc(x.p.name)+' · Más de '+x.line+' '+metrics[x.key].toLowerCase()+'</b><p>'+x.k+'/'+x.n+' apariciones superaron la línea · '+fmt(x.p.minutes)+' min por aparición · Precio mínimo orientativo '+x.floor.toFixed(2)+'</p></article>').join('');
+ const cards=top.map(x=>'<article class="offercard"><b>'+esc(x.p.name)+' · '+(x.under?'Menos':'Más')+' de '+x.line+' '+metrics[x.key].toLowerCase()+'</b><p>'+x.k+'/'+x.n+' apariciones cumplieron la selección · '+fmt(x.p.minutes)+' min por aparición · Precio mínimo orientativo '+x.floor.toFixed(2)+'. '+(x.price?esc(x.book)+' · cuota publicada '+x.price.toFixed(2)+'.':'Sin precio publicado para esta línea.')+' '+(recentReport&&x.p.member?'En plantilla, sin incidencia listada.':'Disponibilidad por confirmar.')+'</p></article>').join('');
  const count=records.map(g=>g.length).join(' / ');
  el.innerHTML='<h3>Jugadores NBA · líneas para vigilar</h3><p>Planillas con datos por equipo: '+count+'. ESPN · Consulta '+time(Date.now())+' (Bolivia).</p>'+(cards||'<p>'+(!pre?'Partido iniciado o finalizado. Análisis histórico disponible.':!recentReport?'Sin reporte de lesiones actualizado para recomendar jugadores.':'Ningún jugador reunió los criterios de minutos, disponibilidad y frecuencia.')+'</p>')+'<p>Las líneas son de seguimiento. Contrasta el precio con tu casa. El mínimo usa el límite inferior de Wilson al 90 % para la frecuencia histórica. Un cambio de minutos o de quinteto puede invalidar la lectura.</p><p>Lesiones ESPN: '+(inj?.timestamp?time(inj.timestamp):'sin fecha confirmada')+' · <a href="https://www.nba.com/players/injury-report" target="_blank" rel="noopener">Parte oficial NBA</a></p><h3>Comparar jugadores</h3>';
  if(!players.length){el.insertAdjacentHTML('beforeend','<p>Sin apariciones con minutos y estadísticas verificables en esta ventana.</p>');return}

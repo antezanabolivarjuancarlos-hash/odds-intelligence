@@ -15,13 +15,13 @@ export {playing,fraction,liveLines} from './live.mjs';
 import {playing,liveLines} from './live.mjs';
 import {trendDesk,liveChoices,renderChoices} from './trenddesk.mjs';
 export function topVip(rows){
- return rows.filter(x=>(x.p.pending||x.p.price>1.40)&&Date.parse(x.p.e.date)>Date.now()).sort((a,b)=>Number(!!a.p.pending)-Number(!!b.p.pending)||b.p.adjusted-a.p.adjusted||b.p.stress-a.p.stress).filter((x,i,all)=>all.findIndex(y=>y.p.e.id===x.p.e.id&&y.p.e.sport===x.p.e.sport)===i).slice(0,2);
+ return rows.filter(x=>(x.p.pending||x.p.price>=1.40)&&Date.parse(x.p.e.date)>Date.now()).sort((a,b)=>Number(!!a.p.pending)-Number(!!b.p.pending)||b.p.adjusted-a.p.adjusted||b.p.stress-a.p.stress).filter((x,i,all)=>all.findIndex(y=>y.p.e.id===x.p.e.id&&y.p.e.sport===x.p.e.sport)===i).slice(0,2);
 }
 export function vipLines(e,g){
  if(e.state!=='pre'||Date.parse(e.date)<=Date.now()||g.some(x=>x.length<8))return [];
  const offers=e.offers.filter(o=>!o.inPlay&&!o.archive);
  const alerts=[false,true].flatMap(archive=>lineAlerts(offers.filter(o=>!!o.archive===archive).map(o=>({...o,prices:o.prices||[]})))).filter(x=>x.alert&&x.count>=3);
- const ranked=compareMarkets({...e,offers},g,10,1.40).filter(p=>p.price>1.40&&p.backed&&p.stress>.55&&Math.abs(p.p-p.market)<.18).flatMap(p=>{
+ const ranked=compareMarkets({...e,offers},g,10,1.40).filter(p=>p.price>=1.40&&p.backed&&p.stress>.55&&Math.abs(p.p-p.market)<.18).flatMap(p=>{
  const flags=g.map((s,side)=>s.slice(0,10).map(x=>p.i>=1000?totalResult(p.i,x.a+x.b):e.sport==='soccer'&&p.i===1?x.a===x.b:side===(p.i===0?0:1)?x.a>x.b:x.a<x.b));
  const hits=flags.map(s=>s.filter(Boolean).length),counts=flags.map(s=>s.length),last=flags.map(s=>s.slice(0,5).filter(Boolean).length);
  if(hits.some((h,i)=>h/counts[i]<.7)||Math.min(...last)<3)return [];
@@ -46,7 +46,7 @@ async function referenceLines(e,g){
 export function watchLine(e,g){
  const row=shortlist(e,g).find(x=>x.recent>=3&&(x.category!=='Partido'||x.peer));
  if(!row)return null;
- const floor=Math.max(1.41,Math.ceil(103*Math.max(row.floor,row.peer?.floor||0))/100);
+ const floor=Math.max(1.40,Math.ceil(103*Math.max(row.floor,row.peer?.floor||0))/100);
  return {e,pending:true,choice:(row.category==='Partido'?'Total del partido':row.subject)+' · '+row.title,floor,stress:1/Math.max(row.floor,row.peer?.floor||0),adjusted:0,why:row.subject+' cumplió '+row.hits+'/10 y '+row.recent+'/5 recientes.'+(row.peer?' En los partidos de '+row.peer.subject+' se cumplió '+row.peer.hits+'/10.':'')};
 }
 export function deskController(node,fixtures,histories,settings,loadContext,scout,summary,saveSelection,paceHistory){
@@ -55,7 +55,7 @@ export function deskController(node,fixtures,histories,settings,loadContext,scou
   const gen=++run;busy=mode!=='board';if(!busy)return;
   const live=mode==='live',{s,l,date,today}=settings(),day=live?today:date,start=Date.now();
   const view=background?document.createElement('div'):node;
-  view.innerHTML='<h2>'+(live?'Partidos en vivo':'Picks VIP')+'</h2><p>'+(live?'Marcador con fuente identificada · Revisión automática cada 45 segundos.':'Hasta dos picks de partidos distintos, con cuota superior a 1,40. VIP exige al menos ocho partidos por equipo, un 70 % de cumplimiento por muestra y tres aciertos en los últimos cinco. La cuota debe dejar un margen estimado del 3 % después del ajuste.')+'</p><p data-status>Consultando la cartelera…</p><div data-games></div>';
+  view.innerHTML='<h2>'+(live?'Partidos en vivo':'Picks VIP')+'</h2><p>'+(live?'Marcador con fuente identificada · Revisión automática cada 45 segundos.':'Hasta dos picks de partidos distintos, con cuota desde 1,40. VIP exige al menos ocho partidos por equipo, un 70 % de cumplimiento por muestra y tres aciertos en los últimos cinco. La cuota debe dejar un margen estimado del 3 % después del ajuste.')+'</p><p data-status>Consultando la cartelera…</p><div data-games></div>';
   const status=view.querySelector('[data-status]'),list=view.querySelector('[data-games]');let completed=false;
   try{const fetched=await fixtures(s,l,day,day,partial=>{
     if(gen!==run)return;status.textContent='Ampliando la jornada · '+partial.coverage;
@@ -83,7 +83,7 @@ export function deskController(node,fixtures,histories,settings,loadContext,scou
      const card=document.createElement('article');card.className='deskcard';card.dataset.match=e.sport+'|'+e.id;
      card.innerHTML='<small>'+esc(e.league)+' · '+esc(e.source||(e.external?'TheSportsDB':'ESPN'))+'</small><h3>'+names.join(' vs. ')+'</h3>'+(live?'<b>'+score+' · '+esc(e.detail||e.displayClock)+'</b>':'')+(lines.map(p=>live?
       '<section><b>'+(p.idx?'Menos':'Más')+' de '+p.line+' '+p.unit+'</b><p>'+ (p.value?'Valor estimado':p.price?'Cuota inferior al mínimo':'Condicionado a cuota')+' · '+(p.price?esc(p.book)+' '+dec(p.price)+' · ':'')+'mínimo '+dec(p.floor)+'.</p><p>Modelo '+pct(p.p)+' con '+p.total+' '+p.unit+' en el marcador. Proyección al final del tiempo reglamentario: '+p.center.toFixed(1)+'. La estimación combina el tiempo restante, el ritmo observado y la media histórica.</p><p>'+names.map((n,i)=>n+' '+p.hits[i]+'/'+p.counts[i]).join(' · ')+' en encuentros previos para esa línea.</p></section>':
-      p.why?'<section data-kind="watch"><small>En seguimiento · falta cuota publicada</small><h4>'+esc(p.choice)+'</h4><p>'+esc(p.why)+'</p><p>Considerar desde '+dec(p.floor)+'.</p></section>':'<section data-kind="'+(p.pending?'watch':'priced')+'"><small>'+(p.pending?'Precio de referencia · '+esc(new Date(p.archiveDate).toLocaleDateString('es-BO',{timeZone:'America/La_Paz'}))+' · reconfirmar':'VIP con cuota publicada')+'</small><h4>'+esc(p.choice)+'</h4><b>'+dec(p.price)+' en '+esc(p.book)+'</b><p>'+ (p.alert?'Precio destacado frente a la mediana '+dec(p.alert.median)+' de '+(p.alert.count-1)+' casas comparables. Reconfirma disponibilidad. ':'')+'Cuota mínima para conservar el margen VIP: '+dec(Math.max(1.41,Math.ceil(100*1.03/p.stress)/100))+'.</p><p>'+names.map((n,i)=>n+' '+p.hits[i]+'/'+p.counts[i]+' y '+p.last[i]+'/5 recientes').join(' · ')+'. Con la estimación conservadora de '+pct(p.stress)+', la ventaja estimada es '+pct(p.adjusted)+'.</p></section>').join('')||'<p>Sin proyección disponible con el reloj, el deporte y el historial recibidos.</p>');
+      p.why?'<section data-kind="watch"><small>En seguimiento · falta cuota publicada</small><h4>'+esc(p.choice)+'</h4><p>'+esc(p.why)+'</p><p>Considerar desde '+dec(p.floor)+'.</p></section>':'<section data-kind="'+(p.pending?'watch':'priced')+'"><small>'+(p.pending?'Precio de referencia · '+esc(new Date(p.archiveDate).toLocaleDateString('es-BO',{timeZone:'America/La_Paz'}))+' · reconfirmar':'VIP con cuota publicada')+'</small><h4>'+esc(p.choice)+'</h4><b>'+dec(p.price)+' en '+esc(p.book)+'</b><p>La cuota exige '+pct(1/p.price)+' para llegar al equilibrio.</p><p>'+ (p.alert?'Precio destacado frente a la mediana '+dec(p.alert.median)+' de '+(p.alert.count-1)+' casas comparables. Reconfirma disponibilidad. ':'')+'Cuota mínima para conservar el margen VIP: '+dec(Math.max(1.40,Math.ceil(100*1.03/p.stress)/100))+'.</p><p>'+names.map((n,i)=>n+' '+p.hits[i]+'/'+p.counts[i]+' y '+p.last[i]+'/5 recientes').join(' · ')+'. Con la estimación conservadora de '+pct(p.stress)+', la ventaja estimada es '+pct(p.adjusted)+'.</p></section>').join('')||'<p>Sin proyección disponible con el reloj, el deporte y el historial recibidos.</p>');
      if(live&&lines.length){
       for(const [i,section] of [...card.querySelectorAll('section')].entries()){
        const p=lines[i];section.insertAdjacentHTML('beforeend','<p>'+ (p.idx?'El menos admite hasta '+(Math.floor(p.line)-p.total)+' más':'Para superar la línea faltan '+(Math.floor(p.line)+1-p.total))+' antes del final. El ritmo proyecta '+Math.abs(p.center-p.line).toFixed(1)+' '+p.unit+' '+(p.center>=p.line?'por encima':'por debajo')+' de la línea. '+(p.price?'La cuota publicada exige acertar '+pct(1/p.price)+' para cubrir su precio.':'La línea queda en seguimiento hasta que se publique una cuota en vivo.')+'</p>');
@@ -96,7 +96,7 @@ export function deskController(node,fixtures,histories,settings,loadContext,scou
      }
      if(live&&summary&&!e.external&&e.sport!=='tennis'){
       const holder=document.createElement('div');card.append(holder);
-      summary(e).then(d=>{if(gen!==run)return;const sample=snapshot(e,d),rows=liveChoices(e,g,sample,null).filter(r=>r.value);
+      summary(e).then(d=>{if(gen!==run)return;const sample=snapshot(e,d),rows=liveChoices(e,g,sample,null);
        if(rows.length){const h=document.createElement('h4'),dock=document.createElement('div');h.textContent='Recomendaciones por ritmo';holder.append(h,dock);renderChoices(dock,rows,e,'')}
        pacePanel(holder,e,sample,paceHistory)}).catch(()=>{});
      }

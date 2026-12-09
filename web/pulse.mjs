@@ -42,7 +42,7 @@ export function pulseController(node,api,fixtures,paceHistory){
      }else article.insertAdjacentHTML('beforeend','<p>Partido en vivo. El desglose de juegos por set está pendiente.</p>');
      cards.append(article);continue;
     }
-    const recommendations=liveChoices(e,[[],[]],pace,signal).filter(r=>r.value);
+    const recommendations=liveChoices(e,[[],[]],pace,signal);
     if(recommendations.length){const heading=document.createElement('h4'),dock=document.createElement('div');heading.textContent='Recomendaciones en vivo';article.append(heading,dock);renderChoices(dock,recommendations,e,'')}
     if(pacePanel(article,e,pace,paceHistory))withPace++;
     if(!signal||!fresh(signal.at,Date.now())){article.insertAdjacentHTML('beforeend','<p>'+esc(e.teams.map(t=>t.score).join(' – '))+' · '+esc(e.detail)+'. Falta una jugada reciente verificable con el mismo marcador.</p>');cards.append(article);continue}
@@ -54,6 +54,7 @@ export function pulseController(node,api,fixtures,paceHistory){
     const best=prices[0], verdict=document.createElement('p');
     article.append(verdict);
     verdict.textContent=best?team+' gana · '+best.book+' '+best.price.toFixed(2)+' · '+(valueAt(signal.p,best.price)?'valor estimado':'en observación')+' según la lectura del marcador.':'Ganador en seguimiento · pendiente de una cuota vigente comparable.';
+    verdict.textContent+=' Probabilidad estimada '+(signal.p*100).toFixed(1)+' %.';
     if(best)setTimeout(()=>{verdict.textContent='Lectura vencida · actualiza el análisis.'},Math.max(0,Math.min(signal.at,Date.parse(best.quoteTime))+90000-Date.now()));
    }}));
   }));

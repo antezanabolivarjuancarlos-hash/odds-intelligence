@@ -11,7 +11,8 @@ function game(id,date,teams,source,sport,slug,state,detail,link){
 }
 export function nbaRows(games){
  return games.filter(g=>g.gameId&&g.homeTeam?.teamName&&g.awayTeam?.teamName&&Number.isFinite(Date.parse(g.gameDateTimeUTC))).map(g=>{
-  const teams=[g.homeTeam,g.awayTeam].map(t=>({id:String(t.teamId),name:[t.teamCity,t.teamName].filter(Boolean).join(' '),short:t.teamTricode,score:t.score}));
+  const ids={ATL:1,BOS:2,NOP:3,CHI:4,CLE:5,DAL:6,DEN:7,DET:8,GSW:9,HOU:10,IND:11,LAC:12,LAL:13,MIA:14,MIL:15,MIN:16,BKN:17,NYK:18,ORL:19,PHI:20,PHX:21,POR:22,SAC:23,SAS:24,OKC:25,UTA:26,WAS:27,TOR:28,MEM:29,CHA:30};
+  const teams=[g.homeTeam,g.awayTeam].map(t=>({id:String(ids[t.teamTricode]||t.teamId),name:[t.teamCity,t.teamName].filter(Boolean).join(' '),short:t.teamTricode,score:t.score}));
   return game(g.gameId,g.gameDateTimeUTC,teams,'NBA.com','basketball','nba',({1:'pre',2:'in',3:'post'})[g.gameStatus]||'unknown',g.gameStatusText,'https://www.nba.com/game/'+g.gameId);
  });
 }

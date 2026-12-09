@@ -1,3 +1,6 @@
+import {file} from './advance.mjs';
+import {feedName,matchRow} from './pricefiles.mjs';
+import {board} from './booklines.mjs';
 import {vipEvidence,vipHistory} from './vipcheck.mjs';
 import {strongLines} from './strong.mjs';
 import {liveLines} from './live.mjs';
@@ -25,7 +28,7 @@ export function rankLines(e,groups,markets,offers,stamp,now=Date.now(),vip=false
    const peers=vip?vipHistory(e,groups,markets,m):m.category==='Partido'?markets.filter(x=>x.category===m.category&&x.label===m.label):[m];
    if(!peers.length||m.category==='Partido'&&peers.length!==2)continue;
    const evidence=peers.map(v=>({subject:v.subject,h:v.logs.filter(g=>o.over?g.value>o.line:g.value<o.line).length}));
-   const h=Math.min(...evidence.map(x=>x.h));if(h<8)continue;
+   const h=Math.min(...evidence.map(x=>x.h));if(vip?h<8:h<6)continue;
    const p=h/10,z=1.645;conservative=(p+z*z/20-z*Math.sqrt(p*(1-p)/10+z*z/400))/(1+z*z/10);
    if(vip){
     const check=vipEvidence(peers.map(v=>v.logs.map(g=>o.over?g.value>o.line:g.value<o.line)));
@@ -35,10 +38,10 @@ export function rankLines(e,groups,markets,offers,stamp,now=Date.now(),vip=false
     why=check.counts.map((x,i)=>peers[i].subject+' cumplió '+x.hits+'/10 y '+x.last+'/5 recientes').join(' · ')+'. El margen usa el límite inferior de Wilson al 95 % para la muestra menos favorable.';
    }else why=evidence.map(x=>x.subject+' cumplió '+x.h+'/10').join(' · ')+'. Se usa el límite inferior de Wilson de la muestra menos favorable.';
   }
-  const edge=conservative*o.price-1;if(edge<.08)continue;
+  const edge=conservative*o.price-1;if(vip&&edge<.08)continue;
   const subject=m.category==='Partido'?'Partido':m.subject;
   const title=subject+' · '+m.label+' · '+(m.binary?(o.over?'sí':'no'):(o.over?'más de ':'menos de ')+o.line);
-  picks.push({...o,title,marketKey:subject+'|'+m.label,edge,why,min:1.08/conservative});
+  picks.push({...o,title,marketKey:subject+'|'+m.label,edge,why,min:(vip?1.08:1)/conservative});
  }
  picks.sort((a,b)=>b.edge-a.edge);
  return picks.filter((x,i)=>picks.findIndex(y=>y.marketKey===x.marketKey)===i).slice(0,3);
@@ -52,8 +55,9 @@ export function liveChoices(e,g,s,signal,now=Date.now()){
  const rows=[],offers=currentOffers(e,[],now),at=s?.now||now;
  if(e.state!=='in'||now-at>=90000)return [];
  function add(title,key,why,prob,offer,price,expires){
+  if(!Number.isFinite(prob)||prob<0||prob>1)return;
   const value=Number.isFinite(prob)&&Number.isFinite(price)&&price>1&&price*prob>=1.05;
-  rows.push({title,marketKey:key,why,value,edge:value?price*prob-1:0,book:offer?.book,price,min:prob>0?1.05/prob:null,expires});
+  rows.push({title,marketKey:key,why,prob,value,edge:value?price*prob-1:0,book:offer?.book,price,min:prob>0?1.05/prob:null,expires});
  }
  if(signal?.side>=0&&now-signal.at<90000){
   const i=signal.side===1&&e.sport==='soccer'?2:signal.side;
@@ -67,7 +71,7 @@ export function liveChoices(e,g,s,signal,now=Date.now()){
    const read=paceRead(s,r,line,under);if(!read||!o&&(r.total<2||read.expected<read.need))continue;
    const price=o?.totalMarket.prices[+under];
    const why=paceArgument(e,s,r,read,under,price).join(' ');
-   add(r.label+' · '+(under?'menos':'más')+' de '+line,r.key,why,read.p,o,price,Math.min(at+90000,o?Date.parse(o.quoteTime)+90000:Infinity));
+   add(r.label+' · '+(under?'menos':'más')+' de '+line,r.key,why,read.p??read.scenario,o,price,Math.min(at+90000,o?Date.parse(o.quoteTime)+90000:Infinity));
   }
  }
  if(!rows.some(r=>r.marketKey==='score'&&r.value)&&offers.length&&Number.isFinite(e.liveStamp)&&now-e.liveStamp<90000){
@@ -88,14 +92,14 @@ export function renderChoices(node,rows,e,empty){
  if(!rows.length){node.textContent=empty;return}
  for(const r of rows){
   const card=document.createElement('article');card.className='offercard';
-  card.innerHTML='<small>'+ (r.archive?'Referencia publicada · reconfirmar':r.value?'Valor estimado':r.price?'Cuota publicada · en observación':'En seguimiento · línea orientativa')+'</small><h4>'+esc(r.title)+'</h4>'+(r.price?'<b>'+esc(r.book)+' · '+r.price.toFixed(2)+'</b>':'')+'<p>'+esc(r.why)+'</p>'+(r.min?'<p>Cuota mínima estimada '+(Math.ceil(r.min*100)/100).toFixed(2)+'.</p>':'')+(notes(e)?'<p>'+esc(notes(e))+'</p>':'');
+  card.innerHTML='<small>'+ (r.archive?'Referencia publicada · reconfirmar':r.value?'Valor estimado':r.price?'Cuota publicada · en observación':'En seguimiento · línea orientativa')+'</small><h4>'+esc(r.title)+'</h4>'+(r.price?'<b>'+esc(r.book)+' · '+r.price.toFixed(2)+'</b>':'')+'<p>'+esc(r.why)+'</p>'+(Number.isFinite(r.prob)?'<p>Probabilidad estimada '+(100*r.prob).toFixed(1)+' %.'+(r.price?' El equilibrio a esta cuota exige '+(100/r.price).toFixed(1)+' %.':'')+'</p>':'')+(r.min?'<p>Cuota mínima estimada '+(Math.ceil(r.min*100)/100).toFixed(2)+'.</p>':'')+(notes(e)?'<p>'+esc(notes(e))+'</p>':'');
   node.append(card);
   if(Number.isFinite(r.expires))setTimeout(()=>{card.textContent='Lectura vencida · '+r.title+'. Actualiza el análisis.'},Math.max(0,r.expires-Date.now()));
  }
 }
 export async function matchLive(node,e,g,api){
  node.textContent='Consultando el marcador y las líneas en vivo…';
- try{renderChoices(node,(await refreshLive(e,g,api)).filter(r=>r.value),e,'Aún faltan datos en vivo suficientes para recomendar una línea de este partido.')}catch{node.textContent='La fuente en vivo no respondió. Vuelve a actualizar el partido.'}
+ try{renderChoices(node,await refreshLive(e,g,api),e,'Aún faltan datos en vivo suficientes para recomendar una línea de este partido.')}catch{node.textContent='La fuente en vivo no respondió. Vuelve a actualizar el partido.'}
 }
 export function trendDesk(node,e,g,stamp,players=[],api){
  if(!['pre','in'].includes(e.state))return;
@@ -104,7 +108,7 @@ export function trendDesk(node,e,g,stamp,players=[],api){
  button.onclick=async()=>{
   button.disabled=true;result.textContent='Comparando estadísticas y cuotas publicadas…';
   try{
-   if(e.state==='in'){const rows=await refreshLive(e,g,api);renderChoices(result,rows.filter(x=>x.value).slice(0,2),e,'Sin líneas en vivo vigentes que superen el margen de valor.');return}
+   if(e.state==='in'){const rows=await refreshLive(e,g,api);renderChoices(result,rows.slice(0,3),e,'Sin líneas en vivo vigentes que superen el margen de valor.');return}
    const markets=strongLines(e,g,players,true),quotes=[];
    function read(offers,source,expires){for(const o of offers){
     if(o.inPlay||!o.book)continue;
@@ -115,9 +119,23 @@ export function trendDesk(node,e,g,stamp,players=[],api){
    }}
    if(Date.now()-stamp<120000)read(e.offers,'Ficha del partido',stamp+120000);
 
+   else {const fresh=await houseBoard({...e,offers:[]});read(fresh.offers,'Consulta automática',Date.now()+120000)}
+   for(const prop of e.props||[]){
+    const market=markets.findIndex(m=>m.category==='Jugador'&&m.subject.split(' · ')[0].toLowerCase()===prop.player.toLowerCase()&&m.label===({pts:'Puntos',reb:'Rebotes',ast:'Asistencias',three:'Triples',pra:'Puntos + rebotes + asistencias'}[prop.stat]));
+    if(market>=0)prop.prices.forEach((price,i)=>quotes.push({market,line:prop.line,over:i===0,price,book:prop.book,expires:Date.parse(prop.quoteTime)+3600000,source:'Mercado de jugador'}));
+   }
+   const f=e.sport==='soccer'&&feedName(e);
+   if(f){try{const d=await file(f),match=matchRow(d.rows,e);if(match&&Date.now()-Date.parse(d.modified)<86400000)read(board(match),'Archivo Football-Data · '+d.modified,Date.parse(d.modified)+86400000)}catch{}}
    const now=Date.now(),usable=quotes.filter(q=>q.expires>now&&!quotes.some(x=>x.source==='Ficha del partido'&&x.expires>now&&q.source!==x.source&&x.market===q.market&&x.line===q.line&&x.over===q.over&&x.book===q.book));
-   const rows=rankLines(e,g,markets,usable,stamp).slice(0,2).map(r=>({...r,value:true,archive:r.source.startsWith('Archivo'),why:r.why+' '+r.source+'. Margen estimado '+(r.edge*100).toFixed(1)+' %.',expires:Math.min(Date.parse(e.date),r.expires)}));
-   renderChoices(result,rows,e,usable.length?'Las líneas evaluadas no alcanzan el margen conservador del 8 %.':'Sin línea de casa comparable con el historial disponible.');
+   const rows=rankLines(e,g,markets,usable,Date.now()).slice(0,3).map(r=>({...r,value:r.edge>0,archive:r.source.startsWith('Archivo'),why:r.why+' '+r.source+'. Margen estimado '+(r.edge*100).toFixed(1)+' %.',expires:Math.min(Date.parse(e.date),r.expires)}));
+   const used=new Set(rows.map(r=>r.marketKey.split('|').at(-1)));
+   for(const m of strongLines(e,g,players)){
+    if(rows.length>=3)break;
+    if(used.has(m.label))continue;
+    used.add(m.label);
+    rows.push({title:m.subject+' · '+m.title,why:m.hits+'/10 en su historial. Sin cuota publicada comparable para esta selección.',min:m.floor});
+   }
+   renderChoices(result,rows,e,'Todavía no hay diez registros comparables ni una tendencia verificable para este partido.');
   }catch{result.textContent='No se pudo completar la consulta. Pulsa Analizar tendencia para reintentar.'}finally{button.disabled=false}
  };
 }

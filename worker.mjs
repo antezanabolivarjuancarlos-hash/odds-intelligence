@@ -158,8 +158,49 @@ async function explorer(date){
   if(!events.length)throw Error();return reply({events,url});
  }catch{return reply({},503)}
 }
+const bookCache=new Map();
+async function regionalLines(u,env){
+ const key=env.ODDS_API_IO_KEY;
+ if(!key)return reply({offers:[],props:[]});
+ const [home,away,sport,date]=['home','away','sport','date'].map(k=>u.searchParams.get(k)||'');
+ const sports={soccer:'football',basketball:'basketball',football:'american-football',tennis:'tennis'};
+ if(!sports[sport]||!home||!away||home.length>100||away.length>100||!(Date.parse(date)>Date.now()))return reply({},400);
+ const norm=s=>String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+ async function read(path,params,ttl){
+  const url=new URL('https://api.odds-api.io/v3/'+path);
+  for(const [k,v] of Object.entries(params))url.searchParams.set(k,v);
+  const id=url.href,old=bookCache.get(id);if(old&&Date.now()-old.at<ttl)return old.value;
+  url.searchParams.set('apiKey',key);
+  const r=await fetch(url,{signal:AbortSignal.timeout(4500)});if(!r.ok)throw Error();
+  const value=await r.json();if(bookCache.size>=300)bookCache.delete(bookCache.keys().next().value);
+  bookCache.set(id,{at:Date.now(),value});return value;
+ }
+ try{
+  const [catalog,events]=await Promise.all([read('bookmakers',{},3600000),read('events/search',{query:home,status:'upcoming'},180000)]);
+  const books=catalog.map(b=>typeof b==='string'?b:b.name).filter(n=>['1xbet','metabet','micasino','micasinocom'].includes(norm(n)));
+  const ev=events.find(x=>x.sport?.slug===sports[sport]&&norm(x.home)===norm(home)&&norm(x.away)===norm(away)&&Math.abs(Date.parse(x.date)-Date.parse(date))<=1800000);
+  const offers=[],props=[];
+  if(ev&&books.length){
+   const data=await read('odds',{eventId:ev.id,bookmakers:books.join(',')},60000);
+   for(const [book,markets] of Object.entries(data.bookmakers||{}))for(const m of markets){
+    if(!books.includes(book)||!Number.isFinite(Date.parse(m.updatedAt))||Date.now()-Date.parse(m.updatedAt)>3600000||Date.parse(m.updatedAt)>Date.now())continue;
+    for(const v of m.odds||[]){
+     const quoteTime=m.updatedAt,prices=[Number(v.home),...(sport==='soccer'?[Number(v.draw)]:[]),Number(v.away)];
+     if(m.name==='ML'&&prices.every(x=>x>1))offers.push({book,prices,quoteTime});
+     const line=Number(v.hdp),pair=[Number(v.over),Number(v.under)];
+     if(!(line>=0&&line%1===.5&&pair.every(x=>x>1)))continue;
+     if(m.name==='Totals')offers.push({book,prices:[],totalMarket:{line,prices:pair},quoteTime});
+     const stat={'Player Props - Points':'pts','Player Props - Rebounds':'reb','Player Props - Assists':'ast','Player Props - Threes':'three','Player Props - Points + Rebounds + Assists':'pra'}[m.name];
+     if(stat&&v.label)props.push({book,quoteTime,stat,player:v.label,line,prices:pair});
+    }
+   }
+  }
+  return reply({offers,props});
+ }catch{return reply({offers:[],props:[]},503)}
+}
+
 export default {async fetch(request,env){
- const u=new URL(request.url);if(u.pathname==='/api/ledger')return ledger(request,env.BUCKET);
+ const u=new URL(request.url);if(u.pathname==='/api/regional-lines')return regionalLines(u,env);if(u.pathname==='/api/ledger')return ledger(request,env.BUCKET);
  if(request.method!=='GET')return new Response(null,{status:405});
  const scan=u.pathname.match(/^\/api\/league-scan\/(20\d{2}-\d{2}-\d{2})\/(\d{1,2})$/);if(scan)return scanBatch(scan[1],Number(scan[2]));
  const fm=u.pathname.match(/^\/api\/fotmob-day\/(20\d{2}-\d{2}-\d{2})$/);

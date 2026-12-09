@@ -40,6 +40,7 @@ export function strongLines(e,series,players=[],inventory=false){
   }
  }
  for(const p of players){
+  if(p.flag)continue;
   const props=e.sport==='basketball'?nbaProps:[['shots','Remates',[1.5,2.5]],['target','Remates a puerta',[.5,1.5]]];
   for(const [key,label,lines] of props)family('Jugador',p.name+' · '+p.team,label,p.logs,g=>g[key],lines);
  }

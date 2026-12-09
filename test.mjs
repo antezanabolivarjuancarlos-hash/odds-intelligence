@@ -283,7 +283,7 @@ import {sportsEvents,unionRows} from './web/globalboard.mjs';
  assert.equal(currentOffers(event,[price],now)[0].totalMarket.prices[0],2.2);
  assert.equal(currentOffers(event,[{...price,isLive:false},{...price,isSuspended:true},price],now+90001).length,0);
  const row=(id,adjusted,price)=>({p:{e:{id,sport:'soccer',date:new Date(now+3600000).toISOString()},adjusted,price}});
- assert.deepEqual(topVip([row('a',.1,1.85),row('b',.15,1.75),row('a',.16,1.8),row('c',.2,1.40)]).map(x=>x.p.e.id),['a','b']);
+ assert.deepEqual(topVip([row('a',.1,1.85),row('b',.15,1.75),row('a',.16,1.8),row('c',.2,1.39)]).map(x=>x.p.e.id),['a','b']);
 }
 {
  const {vipLines,topVip,watchLine}=await import('./web/desks.mjs');
@@ -291,7 +291,7 @@ import {sportsEvents,unionRows} from './web/globalboard.mjs';
  const groups=[0,1].map(side=>Array.from({length:8},()=>({a:side?1:3,b:side?3:1})));
  const picks=vipLines(e,groups);assert.ok(picks.length);assert.deepEqual(picks[0].counts,[8,8]);
  assert.equal(vipLines(e,groups.map(s=>s.slice(1))).length,0);
- const pending=watchLine({...e,offers:[]},groups.map(s=>[...s,...s.slice(0,2)]));assert.ok(pending?.pending&&pending.floor>1.40);
+ const pending=watchLine({...e,offers:[]},groups.map(s=>[...s,...s.slice(0,2)]));assert.ok(pending?.pending&&pending.floor>=1.40);
  const ranked=topVip([{p:{...pending,e:{...e,id:'other'}}},{p:picks[0]}]);assert.equal(ranked[0].p,picks[0]);assert.equal(ranked.length,2);
 }
 
@@ -342,4 +342,15 @@ import {sportsEvents,unionRows} from './web/globalboard.mjs';
  const rows=publishedRows({...e,offers:got});
  assert.equal(rows.length,2);assert.equal(rows[0].price,2.2);assert.match(rows[0].label,/2.5/);
  assert.equal(pregameOffers(e,[{...raw,lastUpdated:new Date(now-86400001).toISOString()}],now).length,0);
+}
+{
+ const {forecasts}=await import('./web/forecasts.mjs');
+ const e={sport:'soccer',state:'pre',teams:[{short:'A'},{short:'B'}]};
+ const g=Array.from({length:10},(_,i)=>({a:i%2+1,b:1}));
+ const rows=forecasts(e,[g,g]);assert.ok(rows.length>=3);assert.equal(new Set(rows.map(r=>r.key)).size,rows.length);
+ assert.deepEqual(forecasts(e,[g,[]]),[]);
+ const {rankLines}=await import('./web/trenddesk.mjs');
+ const market={label:'Victoria',category:'Equipo',subject:'A',binary:true,logs:g.map((_,i)=>({value:Number(i<8)}))};
+ const result=rankLines({...e,date:new Date(Date.now()+86400000).toISOString()},[g,g],[market],[{book:'Ejemplo',price:1.4,market:0,line:.5,over:true}],Date.now());
+ assert.equal(result.length,1);assert.ok(result[0].edge<.08);
 }
