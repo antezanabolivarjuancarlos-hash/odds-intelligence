@@ -374,3 +374,25 @@ import {sportsEvents,unionRows} from './web/globalboard.mjs';
  const lines=pregameOffers(e,[{provider:{name:'Casa'},pointSpread:{home:{current:{line:-2.5,odds:-110}},away:{current:{line:2.5,odds:-110}}}}]);
  assert.equal(publishedRows({...e,offers:lines}).length,2);
 }
+{
+ const {nflRows}=await import('./web/multisport.mjs');
+ const {archiveRows}=await import('./web/field.mjs');
+ const {seasonHistory,recentTennis,tennisDay}=await import('./web/tennis.mjs');
+ const {backup}=await import('./web/boardbackup.mjs');
+ const {readFileSync}=await import('node:fs');
+ const {csvRows}=await import('./web/pricefiles.mjs');
+ const {csv}=JSON.parse(readFileSync(new URL('./web/nfl-season.json',import.meta.url)));
+ const week=nflRows(csv,'2026-12-10','2026-12-16').filter(e=>e.date>='2026-12-10');
+ assert.ok(week.length>=10);
+ const entry=week[0];assert.ok(archiveRows(entry,csvRows(csv),'nfl').every(g=>g.length===10&&g.every(x=>Number.isFinite(x.a)&&x.date<entry.date)));
+ const event=backup('tennis','all','2026-12-10','2026-12-10').rows[0];
+ assert.equal(event.teams[0].score,3);
+ const archive=[['20261101','M Kouame','P Basile','6-2 6-4','ATP',1]];
+ const recent=await recentTennis(event,async()=>{throw Error()},async()=>({events:[]}),async()=>archive);
+ assert.equal(recent[0][0].score,'6-2 6-4 (ganador primero)');
+ assert.equal(seasonHistory(event,[['20261210','M Kouame','P Basile','6-2 6-4','ATP',1]])[0].length,0);
+ const fields={idEvent:'1',strLeague:'Monastir Challenger',strHomeTeam:'A',strAwayTeam:'B',strTimestamp:'2026-12-10T10:00:00Z'};
+ const listing=await tennisDay('2026-12-10','all',async()=>({events:[]}),async()=>({events:[]}),null,async()=>({events:[fields]}),async()=>({events:[{...fields,strStatus:'FT',intHomeScore:'2',intAwayScore:'1'}]}));
+ assert.equal(listing.rows.length,1);assert.equal(listing.rows[0].state,'post');
+ console.log('NFL · '+week.length+' partidos en la semana y diez antecedentes por equipo de '+entry.teams.map(t=>t.name).join('–')+'. Tenis · marcadores y antecedentes comprobados.');
+}

@@ -11,6 +11,19 @@ const seeds=[
  ['Trnava 2 Challenger','10:00','Ivan Ivanov','Iiro Vasa',2,0]
 ];
 function excerpt(s,l,date){
+ if(s==='tennis'&&date==='2026-12-10'){
+  const games=[
+   ['Next Gen ATP Finals','13:10','Kouame M.','Basile P.',[2,2,4,4,4],[4,4,1,3,3]],
+   ['Monastir 3 Challenger','10:10','Perez Contri S.','Pankin S.',[6,6],[4,1]],
+   ['Monastir 3 Challenger','10:10','Pereira T.','Bertrand R.',[6,6,6],[7,1,3]],
+   ['Nonthaburi 3 Challenger','05:10','Milic O.','Bouzige M.',[6,6],[2,1]]
+  ];
+  return games.flatMap(([league,time,a,b,home,away],i)=>{
+   const slug=league.includes('ATP')?'atp':'otros';
+   if(l!=='all'&&l!==slug&&!(l==='featured'&&slug==='atp'))return [];
+   return [{id:'te-archive-1210-'+i,event:'te-archive-1210-'+i,sport:s,slug,league,source:'TennisExplorer',date:date+'T'+time+':00Z',state:'post',external:true,detail:'Finalizado',offers:[],link:'https://www.tennisexplorer.com/results/?day=10&month=12&type=all&year=2026',teams:[a,b].map((name,j)=>({name,short:name,sets:j?away:home,score:home.filter((v,k)=>j?v<away[k]:v>away[k]).length}))}];
+  });
+ }
  if(date!=='2026-12-08')return [];
  return seeds.flatMap(([league,time,home,away,a,b],i)=>{
   const nba=league==='nba',sport=nba?'basketball':'tennis';
@@ -24,7 +37,7 @@ export function backup(s,l,date,end){
  let saved;try{saved=JSON.parse(localStorage.getItem(key))}catch{}
  const rows=saved?.rows?.length?saved.rows:excerpt(s,l,date);
  if(!rows.length)return null;
- return {stamp:saved?.stamp||stamp,rows:rows.map(e=>({...e,offers:[],state:e.state==='post'?'post':Date.parse(e.date)>Date.now()?'pre':'unknown',detail:e.state==='post'?e.detail:'Estado pendiente de actualizar'}))};
+ return {stamp:saved?.stamp||(date==='2026-12-10'?'2026-12-10T17:00:00Z':stamp),rows:rows.map(e=>({...e,offers:[],state:e.state==='post'?'post':Date.parse(e.date)>Date.now()?'pre':'unknown',detail:e.state==='post'?e.detail:'Estado pendiente de actualizar'}))};
 }
 export function remember(s,l,date,end,rows){
  if(!rows.length||!['basketball','tennis','football'].includes(s))return;

@@ -109,8 +109,12 @@ async function resultArchive(kind,year){
   const [header,...rows]=(await res.text()).trim().split(/\r?\n/);
   if(!header.includes('away_team')||!header.includes('home_score'))throw Error();
   const recent=rows.filter(line=>{const y=Number(line.slice(0,4));return y>=year-2&&y<=year});
+  if(!recent.length)throw Error();
   const payload={csv:[header,...recent].join('\n')};recordCache.set(key,{at:Date.now(),payload});if(recordCache.size>8)recordCache.delete(recordCache.keys().next().value);return reply(payload);
- }catch{return reply({},503)}
+ }catch{
+  if(nfl&&[2026,2027].includes(year)&&typeof assets!=='undefined'&&assets['nfl-season.json'])return reply(JSON.parse(assets['nfl-season.json'][1]));
+  return reply({},503)
+ }
 }
 const leagueCache=new Map();
 function boardDates(date){
@@ -132,9 +136,9 @@ async function scanBatch(date,index){
 async function worldEvents(date,sport='Soccer'){
  try{const r=await fetch('https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d='+date+'&s='+sport,{signal:AbortSignal.timeout(8000),cf:{cacheTtl:45}});if(!r.ok)throw Error();const d=await r.json();if(!Object.hasOwn(d,'events'))throw Error();return reply({events:d.events||[]})}catch{return reply({},503)}
 }
-async function explorer(date){
+async function explorer(date,results=false){
  const [year,month,d]=date.split('-');
- const url='https://www.tennisexplorer.com/matches/?day='+d+'&month='+month+'&type=all&year='+year;
+ const url='https://www.tennisexplorer.com/'+(results?'results':'matches')+'/?day='+d+'&month='+month+'&type=all&year='+year;
  try{
   const res=await fetch(url,{signal:AbortSignal.timeout(9500),cf:{cacheTtl:180}});
   if(!res.ok)throw Error();const html=await res.text();
@@ -146,18 +150,38 @@ async function explorer(date){
   for(const row of html.matchAll(/<tr\b([^>]*)>([\s\S]*?)<\/tr>/gi)){
    const id=row[1].match(/\bid=["']([^"']+)["']/i)?.[1];
    const name=cell(row[2],'t-name');
-   if(/\bflags\b/.test(row[1])){league=name;first=null;continue}
-   if(!name||!id)continue;
-   if(first&&id===first.id+'b'){
-    events.push({idEvent:first.id,strLeague:league,strHomeTeam:first.name,strAwayTeam:name,strTimestamp:first.date});
+   if(/\bflags\b|class=["'][^"']*\bhead\b/.test(row[1])&&name){league=name;first=null;continue}
+   if(!name)continue;
+   if(first&&(id===first.id+'b'||(!id&&!cell(row[2],'time')))){
+    const away=cell(row[2],'result'),done=results&&/^[0-3]$/.test(first.score)&&/^[0-3]$/.test(away)&&first.score!==away;
+    if(!results||done)events.push({idEvent:first.id,strLeague:league,strHomeTeam:first.name,strAwayTeam:name,strTimestamp:first.date,...(done?{strStatus:'FT',intHomeScore:first.score,intAwayScore:away}:{})});
     first=null;continue;
    }
    const time=cell(row[2],'time').match(/\b\d{2}:\d{2}\b/)?.[0];
-   first=time&&{id,name,date:new Date(Date.parse(date+'T'+time+':00Z')-offset*3600000).toISOString()};
+   first=id&&time&&{id,name,score:cell(row[2],'result'),date:new Date(Date.parse(date+'T'+time+':00Z')-offset*3600000).toISOString()};
   }
   if(!events.length)throw Error();return reply({events,url});
  }catch{return reply({},503)}
 }
+const tennisArchiveCache=new Map();
+async function tennisArchive(year,tour){
+ const key=year+'/'+tour,old=tennisArchiveCache.get(key);
+ if(old&&Date.now()-old.time<3600000)return reply(old.data);
+ const suffix={atp:'',wta:'_wta',challenger:'_challenger'}[tour];
+ try{
+  const r=await fetch('https://stats.tennismylife.org/data/'+year+suffix+'.csv',{signal:AbortSignal.timeout(8000),cf:{cacheTtl:3600}});
+  if(!r.ok)throw Error();const lines=(await r.text()).trim().split(/\r?\n/);
+  const split=s=>(s.match(/("(?:[^"]|"")*"|[^,]*)(,|$)/g)||[]).map(v=>v.replace(/,$/,'').replace(/^"|"$/g,'').replace(/""/g,'"'));
+  const header=split(lines.shift().replace(/^\uFEFF/,''));
+  const cols=['tourney_date','winner_name','loser_name','score','tourney_name','match_num'].map(k=>header.indexOf(k));
+  if(cols.some(i=>i<0))throw Error();
+  const matches=lines.map(s=>{const cells=split(s);return cols.map(i=>cells[i])}).filter(v=>/^\d{8}$/.test(v[0])&&v[1]&&v[2]&&/^\d+-\d+/.test(v[3])&&!/RET|W\/O|DEF|ABD/i.test(v[3]));
+  if(!matches.length)throw Error();
+  const data={matches};if(tennisArchiveCache.size>=9)tennisArchiveCache.delete(tennisArchiveCache.keys().next().value);
+  tennisArchiveCache.set(key,{time:Date.now(),data});return reply(data);
+ }catch{return reply({},503)}
+}
+
 const bookCache=new Map();
 async function regionalLines(u,env){
  const key=env.ODDS_API_IO_KEY;
@@ -218,7 +242,8 @@ export default {async fetch(request,env){
   if(!r.ok)throw Error();const d=await r.json();if(!Array.isArray(d.events))throw Error();
   return reply({events:d.events.map(({id,startTimestamp,tournament,homeTeam,awayTeam,homeScore,awayScore,status,startTimeTBD})=>({id,startTimestamp,startTimeTBD,tournament:{id:tournament?.uniqueTournament?.id||tournament?.id,name:tournament?.uniqueTournament?.name||tournament?.name,country:tournament?.category?.name},teams:[homeTeam,awayTeam].map(t=>({id:t?.id,name:t?.name})),scores:[homeScore?.current,awayScore?.current],status:status?.type,detail:status?.description}))});
  }catch{return reply({},503)}}
- const te=u.pathname.match(/^\/api\/tennis-explorer\/(20\d{2}-\d{2}-\d{2})$/);if(te)return explorer(te[1]);
+ const season=u.pathname.match(/^\/api\/tennis-season\/(20\d{2})\/(atp|wta|challenger)$/);if(season)return tennisArchive(season[1],season[2]);
+ const te=u.pathname.match(/^\/api\/tennis-explorer\/(20\d{2}-\d{2}-\d{2})$/);if(te)return explorer(te[1],u.searchParams.get('results')==='1');
  const dbTennis=u.pathname.match(/^\/api\/tennis-db\/(20\d{2}-\d{2}-\d{2})$/);
  if(dbTennis)return worldEvents(dbTennis[1],'Tennis');
  const nba=u.pathname.match(/^\/api\/nba-calendar\/(20\d{2}-\d{2}-\d{2})\/(20\d{2}-\d{2}-\d{2})$/);

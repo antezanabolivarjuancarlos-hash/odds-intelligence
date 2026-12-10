@@ -3,14 +3,14 @@ import {board} from './booklines.mjs';
 import {backup,remember} from './boardbackup.mjs';
 import {teamBoard,readFeed} from './multisport.mjs';
 import {pulseController} from './pulse.mjs';
-import {tennisDay,recentTennis} from './tennis.mjs';
+import {tennisDay,recentTennis,tennisResults} from './tennis.mjs';
 import {worldwide,boardRange,timeBand} from './globalboard.mjs';
 import {deskController} from './desks.mjs';
 import {attachQuery,parseMarket} from './query.mjs';
 import {houseBoard,publishedRows} from './house.mjs';
 import {trendDesk,matchLive} from './trenddesk.mjs';
 import {strongPanel} from './strong.mjs';
-import {feed,showRecords,formView} from './field.mjs';
+import {feed,nflHistory,showRecords,formView} from './field.mjs';
 import {official} from './official.mjs';
 import {leagueHistory,mergeGames} from './coverage.mjs';
 import {marketView,localLineForm,compareLocal} from './totals.mjs';
@@ -25,7 +25,7 @@ import {day,timezone,normalize,samples,stats,model,evaluate,nflProjection,addDay
 import {matchReport} from './report.mjs';
 const $=id=>document.getElementById(id), esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),base='https://site.api.espn.com/apis/site/v2/',clock=d=>new Date(d).toLocaleTimeString('es-BO',{timeZone:timezone,hour:'2-digit',minute:'2-digit'}),stampText=d=>new Date(d).toLocaleString('es-BO',{timeZone:timezone}),pc=x=>(x*100).toFixed(1)+'%',fmt=x=>x.toFixed(2);
 const [catalog,archive]=await Promise.all(['catalog.json','jornada.json'].map(x=>fetch(x).then(r=>r.json())));
-const sports={soccer:'Fútbol',basketball:'NBA · Baloncesto',tennis:'Tenis',football:'NFL · Fútbol americano'},other={football:[['nfl','NFL']],basketball:[['nba','NBA'],['wnba','WNBA'],['mens-college-basketball','NCAA masculina'],['womens-college-basketball','NCAA femenina']],tennis:[['featured','Circuitos principales · ATP y WTA'],['all','Todos los circuitos'],['atp','ATP'],['wta','WTA'],['otros','Challenger, ITF y otros']]};
+const sports={soccer:'Fútbol',basketball:'NBA · Baloncesto',tennis:'Tenis',football:'NFL · Fútbol americano'},other={football:[['nfl','NFL']],basketball:[['nba','NBA'],['wnba','WNBA'],['mens-college-basketball','NCAA masculina'],['womens-college-basketball','NCAA femenina']],tennis:[['all','Todos los circuitos'],['featured','Circuitos principales · ATP y WTA'],['atp','ATP'],['wta','WTA'],['otros','Challenger, ITF y otros']]};
 let sport='soccer',events=[],selected=null,request=0,detailRequest=0,scan=0,span=10,captured='',fresh=false,pick=null,periodRows=[],store=[];
 try{store=JSON.parse(localStorage.getItem('oi-picks')||'[]')}catch{}
 const cache=new Map();
@@ -48,7 +48,7 @@ function refreshRef(e){if(e===selected&&$('ref-head'))$('ref-head').innerHTML=re
 function render(){let rows=visible();$('showAll').hidden=!($('band').value||$('state').value||$('league').value||$('search').value);$('shown').textContent=rows.length===events.length?'':rows.length+' de '+events.length+' encuentros visibles';$('count').textContent=rows.length;$('liveCount').textContent=rows.filter(e=>e.state==='in').length;$('oddsCount').textContent=rows.filter(e=>e.offers.length).length;$('list').innerHTML=rows.map(e=>'<button class="row '+(e.id===selected?.id?'selected':'')+'" data-id="'+esc(e.id)+'"><div class="meta"><span>'+esc(e.league)+'</span><span>'+esc(state(e))+'</span></div>'+e.teams.map(t=>club(t,e)).join('')+((e.previewInfo||e.assignment)?'<div class="hint">'+((e.assignment?.ref||e.previewInfo?.ref)?'Árbitro: '+esc(e.assignment?.ref||e.previewInfo?.ref)+' · ':'')+(e.previewInfo?.books==null?'Designación publicada':e.previewInfo.books+' casas en el archivo previo')+'</div>':'')+'<span class="analyze">Analizar partido</span></button>').join('')||'<div class="empty">Sin encuentros para estos filtros.</div>'}
 async function fixtures(s,l,date,end,progress){
  if((s==='basketball'&&l==='nba')||(s==='football'&&l==='nfl'))return teamBoard(s,l,date,end,api,readFeed,progress);
- if(s==='tennis')return tennisDay(date,l,api,async d=>{const r=await fetch('/api/tennis-day/'+d,{signal:AbortSignal.timeout(9500)});if(!r.ok)throw Error();return r.json()},d=>readFeed('/api/tennis-db/'+d),d=>readFeed('/api/tennis-explorer/'+d));
+ if(s==='tennis')return tennisDay(date,l,api,async d=>{const r=await fetch('/api/tennis-day/'+d,{signal:AbortSignal.timeout(9500)});if(!r.ok)throw Error();return r.json()},d=>readFeed('/api/tennis-db/'+d),d=>readFeed('/api/tennis-explorer/'+d),tennisResults,progress);
  if(s==='soccer'&&date===end&&(l==='all'||/^(sf|sportsdb|fm|ol)\./.test(l))){
   const select=d=>l==='all'?d:{...d,rows:d.rows.filter(e=>e.slug===l||e.leagueRefs?.some(r=>r.slug===l))};
   const d=await worldwide(date,catalog,api,progress?x=>progress(select(x)):undefined);
@@ -96,6 +96,7 @@ async function load(){const previous=selected?.id;const id=++request;detailReque
  boardReferences(events,()=>{if(id===request){render();if(selected)refreshRef(selected)}});
  render();if(visible()[0])choose(visible().find(e=>e.id===(selected?.id||previous))||visible()[0]);settle()}
 async function histories(e,onPrimary){
+ if(e.sport==='football'&&e.slug==='nfl'&&e.external)return nflHistory(e).catch(()=>[[],[]]);
  if(e.external&&!(e.source==='NBA.com'&&e.teams.every(t=>Number(t.id)<=30)))return leagueHistory(e).catch(()=>[[],[]]);
  if(e.sport==='tennis')return [[],[]];
  const year=e.year||new Date(e.date).getUTCFullYear();
@@ -107,7 +108,7 @@ async function histories(e,onPrimary){
   if(rows.length<10)rows=mergeGames(rows,await read(e.slug,year-1));
   return rows;
  });
- const backup=e.sport==='soccer'?leagueHistory(e).catch(()=>[[],[]]):[[],[]];
+ const backup=(e.sport==='soccer'?leagueHistory(e):e.sport==='football'&&e.slug==='nfl'?nflHistory(e):Promise.resolve([[],[]])).catch(()=>[[],[]]);
  const [a,b]=await Promise.all(primary);if(onPrimary&&e.sport==='soccer'&&a.length&&b.length)onPrimary([a,b]);
  const extra=await backup;
  return [a,b].map((rows,i)=>mergeGames(rows,extra[i]));
@@ -179,10 +180,16 @@ async function choose(e,book=''){e={...e};e.captureTime=captured;selected=e;brie
  $('detail').innerHTML='<div class="hero"><div class="meta">'+esc(e.week?e.league+' · Semana '+e.week:e.league)+' · '+esc(state(e))+'</div>'+e.teams.map(t=>club(t,e)).join('')+'<div class="meta">'+esc(e.venue)+'</div></div><h3>Líneas publicadas por casa</h3>'+(e.state==='pre'?'<p>'+['1xBet','MetaBet','MiCasino'].map(name=>{const count=allLines.filter(r=>r.book.toLowerCase().replace(/\.com$/,'')===name.toLowerCase());return esc(name)+' · '+(count.length?count.length+' precios'+(count.every(r=>r.archive)?' de archivo':''):'sin precio publicado')}).join(' | ')+'</p>':'')+selector+(lines.length?'<div class="tableScroll"><table><tr><th>Mercado y selección</th><th>Casa</th><th>Cuota</th><th>Fecha y hora en Bolivia</th></tr>'+lines.map(x=>row(x.label,x.book,fmt(x.price),(x.archive?'Archivo · ':x.quoteTime?'Actualizada · ':'Consultada · ')+stampText(x.quoteTime||e.captureTime))).join('')+'</table></div><p>Archivo indica la última publicación de la fuente. Consultada indica cuándo la app recibió un precio sin hora de actualización.</p>':'<p>Sin líneas previas disponibles para este encuentro en las fuentes consultadas.</p>')+(e.state==='pre'&&e.regionalStatus==='unconfigured'?'<p>La conexión regional requiere activación. Se muestran los precios disponibles en las fuentes públicas.</p>':'')+'<div id="external"></div><div id="lab">Consultando historial…</div><div id="scouting"></div><div id="box"></div>'+(e.link?'<p><a href="'+esc(e.link)+'" target="_blank" rel="noopener">Ficha original · '+(e.source||(e.external?'TheSportsDB':'ESPN'))+'</a></p>':'');
  if($('pick-house'))$('pick-house').onchange=ev=>choose({...e,offers:e.boardOffers||e.offers},ev.target.value);
  if(e.sport==='tennis'){
-  const node=$('lab');node.textContent='Buscando resultados recientes del circuito…';
+  const node=$('lab');
+  const score=e.teams.every(t=>/^\d+$/.test(String(t.score)))&&e.state!=='pre'?'<h3>Marcador de sets</h3><p>'+e.teams.map(t=>esc(t.name)+' <b>'+esc(t.score)+'</b>').join(' · ')+'</p>':'';
+  const sets=e.teams.map(t=>t.sets||[]);
+  const breakdown=sets[0].length&&sets[0].length===sets[1].length?'<p>'+sets[0].map((v,i)=>'Set '+(i+1)+' · '+esc(v)+'–'+esc(sets[1][i])).join(' | ')+'</p>':'';
+  const head='<p>'+esc(e.league)+' · '+esc(state(e))+' · '+esc(e.source||'ESPN')+'</p>'+score+breakdown;
+  node.innerHTML=head+'<p>Consultando los últimos partidos de cada tenista…</p>';
   let history=[[],[]];try{history=await recentTennis(e,api)}catch{}
   if(gen!==detailRequest)return;
-  node.innerHTML='<h3>Forma reciente · tenis</h3>'+history.map((g,i)=>'<p><b>'+esc(e.teams[i].name)+'</b> · '+(g.length?g.filter(x=>x.won).length+' victorias en '+g.length+' partidos finalizados. Media de '+(g.reduce((n,x)=>n+x.sets,0)/g.length).toFixed(1)+' sets por encuentro.':'Sin resultados comparables en los últimos 42 días.')+'</p>').join('')+'<p>Fuente del historial · ESPN '+esc(e.slug.toUpperCase())+'.</p>';
+  node.innerHTML=head+'<h3>Resultados anteriores</h3>'+history.map((g,i)=>'<h4>'+esc(e.teams[i].name)+'</h4>'+(g.length?'<p>'+g.filter(x=>x.won).length+' victorias en '+g.length+' partidos. Media de '+(g.reduce((n,x)=>n+x.sets,0)/g.length).toFixed(1)+' sets.</p>'+g.slice(0,5).map(x=>'<p>'+esc(x.week?'Semana del '+x.week:day(x.date))+' · '+esc(x.rival)+' · '+(x.won?'Victoria':'Derrota')+' '+esc(x.score)+' · '+esc(x.source)+'</p>').join(''):'<p>Sin resultados anteriores identificados para este tenista en las fuentes consultadas.</p>')).join('');
+
   return;
  }
  $('external').before($('lab'));

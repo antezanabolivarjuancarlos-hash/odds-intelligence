@@ -13,19 +13,24 @@ const mem=new Map();
 async function read(kind,year){
  const key=kind+'/'+year;let item=mem.get(key);
  if(!item||Date.now()-item.at>600000){
-  const data=fetch('/api/source/records/'+key,{signal:AbortSignal.timeout(14000)}).then(async r=>{if(!r.ok)throw Error();return csvRows((await r.json()).csv)});
+  const load=async url=>{const r=await fetch(url,{signal:AbortSignal.timeout(14000)});if(!r.ok)throw Error();return r.json()};
+  const data=load('/api/source/records/'+key).catch(err=>{if(kind==='nfl')return load('nfl-season.json');throw err}).then(payload=>csvRows(payload.csv).map(row=>({...row,asOf:payload.asOf}))).catch(err=>{mem.delete(key);throw err});
   item={at:Date.now(),data};mem.set(key,item);
  }
  return item.data;
 }
 export function archiveRows(e,rows,kind){
  const nfl=kind==='nfl',names=e.teams.map(t=>nfl?(nflAliases[t.short]||t.short):t.name);
- const date=e.date.slice(0,10);
+ const date=nfl?new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York'}).format(new Date(e.date)):e.date.slice(0,10);
  return names.map(t=>rows.flatMap(r=>{
   const day=nfl?r.gameday:r.date,home=token(t)===token(r.home_team),away=token(t)===token(r.away_team);
   if(!day||day>=date||(!home&&!away)||![r.home_score,r.away_score].every(x=>/^\d+$/.test(x))||(nfl&&!['REG','WC','DIV','CON','SB'].includes(r.game_type)))return [];
-  return [{date:day,home,rival:home?r.away_team:r.home_team,a:Number(home?r.home_score:r.away_score),b:Number(home?r.away_score:r.home_score),neutral:r.neutral==='TRUE'||r.location==='Neutral',event:nfl?'NFL · '+r.game_type:r.tournament}];
+  return [{id:nfl?r.espn:undefined,source:nfl?'nflverse'+(r.asOf?' · archivo '+r.asOf:''):'International Football Results',date:day,home,rival:home?r.away_team:r.home_team,a:Number(home?r.home_score:r.away_score),b:Number(home?r.away_score:r.home_score),neutral:r.neutral==='TRUE'||r.location==='Neutral',event:nfl?'NFL · '+r.game_type:r.tournament}];
  }).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,10));
+}
+export async function nflHistory(e){
+ const rows=await read('nfl',Number(e.date.slice(0,4)));
+ return archiveRows(e,rows,'nfl');
 }
 export async function showRecords(e,node,active){
  const kind=feed(e);if(!kind)return;
