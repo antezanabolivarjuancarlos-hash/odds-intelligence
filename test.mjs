@@ -354,3 +354,23 @@ import {sportsEvents,unionRows} from './web/globalboard.mjs';
  const result=rankLines({...e,date:new Date(Date.now()+86400000).toISOString()},[g,g],[market],[{book:'Ejemplo',price:1.4,market:0,line:.5,over:true}],Date.now());
  assert.equal(result.length,1);assert.ok(result[0].edge<.08);
 }
+{
+ const {publishedRows,pregameOffers}=await import('./web/house.mjs');
+ const {pricedForm,handicapReturn}=await import('./web/forecasts.mjs');
+ const {board}=await import('./web/booklines.mjs');
+ const now=Date.now(),e={teams:[{name:'A',short:'A'},{name:'B',short:'B'}],state:'pre',sport:'soccer',date:new Date(now+86400000).toISOString()};
+ const archive=board({AHh:'-0.25','1XBAHH':'1.90','1XBAHA':'2.02','1XBH':'2','1XBD':'3','1XBA':'4'}).map(o=>({...o,archive:true,quoteTime:new Date(now-36*3600000).toISOString()}));
+ const quotes=publishedRows({...e,references:archive,offers:[{book:'1xBet',prices:[2.1,null,null]}]});
+ assert.equal(quotes.filter(r=>r.label==='Resultado · A').length,1);
+ assert.equal(quotes.find(r=>r.label==='Resultado · A').price,2.1);
+ assert.equal(quotes.find(r=>r.label==='Hándicap · B +0.25').price,2.02);
+ assert.equal(handicapReturn(0,-.25,2),-.5);assert.equal(handicapReturn(0,.25,2),.5);
+ const groups=[Array(5).fill({a:2,b:0}),Array(5).fill({a:0,b:2})];
+ assert.equal(pricedForm({...e,references:archive},groups)[0].book,'1xBet');
+ assert.equal(pricedForm({...e,references:archive,selectedBook:'MetaBet'},groups).length,0);
+ const prop={player:'Jugador',book:'1xBet',stat:'reb',line:7.5,prices:[1.85,1.90],quoteTime:new Date(now).toISOString()};
+ assert.equal(publishedRows({...e,props:[prop]}).length,2);
+ assert.equal(publishedRows({...e,props:[{...prop,quoteTime:new Date(now-3700000).toISOString()}]}).length,0);
+ const lines=pregameOffers(e,[{provider:{name:'Casa'},pointSpread:{home:{current:{line:-2.5,odds:-110}},away:{current:{line:2.5,odds:-110}}}}]);
+ assert.equal(publishedRows({...e,offers:lines}).length,2);
+}

@@ -4,6 +4,8 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 export function board(row){
  const entries=new Map(quotes(row).map(x=>[x.book,x]));
  for(const [key,book] of [['B365','bet365'],['P','Pinnacle'],['BW','bwin'],['1XB','1xBet'],['BFD','Betfred'],['BV','BetVictor'],['WH','William Hill']]){
+  const ah=String(row.AHh??'').trim(),h=Number(ah),pair=['AHH','AHA'].map(s=>Number(row[key+s]));
+  if(ah&&Number.isFinite(h)&&pair.every(p=>p>1&&Number.isFinite(p))){const record=entries.get(book)||{book,prices:[]};record.handicap={line:h,prices:pair};entries.set(book,record)}
   const prices=['>','<'].map(s=>Number(row[key+s+'2.5']));
   if(prices.every(p=>p>1&&Number.isFinite(p))){const record=entries.get(book)||{book,prices:[]};record.totalMarket={line:2.5,prices};entries.set(book,record)}
  }

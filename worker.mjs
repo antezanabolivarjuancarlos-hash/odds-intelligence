@@ -161,7 +161,7 @@ async function explorer(date){
 const bookCache=new Map();
 async function regionalLines(u,env){
  const key=env.ODDS_API_IO_KEY;
- if(!key)return reply({offers:[],props:[]});
+ if(!key)return reply({offers:[],props:[],status:'unconfigured'});
  const [home,away,sport,date]=['home','away','sport','date'].map(k=>u.searchParams.get(k)||'');
  const sports={soccer:'football',basketball:'basketball',football:'american-football',tennis:'tennis'};
  if(!sports[sport]||!home||!away||home.length>100||away.length>100||!(Date.parse(date)>Date.now()))return reply({},400);
@@ -183,7 +183,7 @@ async function regionalLines(u,env){
   if(ev&&books.length){
    const data=await read('odds',{eventId:ev.id,bookmakers:books.join(',')},60000);
    for(const [book,markets] of Object.entries(data.bookmakers||{}))for(const m of markets){
-    if(!books.includes(book)||!Number.isFinite(Date.parse(m.updatedAt))||Date.now()-Date.parse(m.updatedAt)>3600000||Date.parse(m.updatedAt)>Date.now())continue;
+    if(!books.some(n=>norm(n)===norm(book))||!Number.isFinite(Date.parse(m.updatedAt))||Date.now()-Date.parse(m.updatedAt)>3600000||Date.parse(m.updatedAt)>Date.now())continue;
     for(const v of m.odds||[]){
      const quoteTime=m.updatedAt,prices=[Number(v.home),...(sport==='soccer'?[Number(v.draw)]:[]),Number(v.away)];
      if(m.name==='ML'&&prices.every(x=>x>1))offers.push({book,prices,quoteTime});
@@ -195,7 +195,7 @@ async function regionalLines(u,env){
     }
    }
   }
-  return reply({offers,props});
+  return reply({offers,props,status:ev?'matched':'unmatched'});
  }catch{return reply({offers:[],props:[]},503)}
 }
 

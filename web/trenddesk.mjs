@@ -111,7 +111,7 @@ export function trendDesk(node,e,g,stamp,players=[],api){
    if(e.state==='in'){const rows=await refreshLive(e,g,api);renderChoices(result,rows.slice(0,3),e,'Sin líneas en vivo vigentes que superen el margen de valor.');return}
    const markets=strongLines(e,g,players,true),quotes=[];
    function read(offers,source,expires){for(const o of offers){
-    if(o.inPlay||!o.book)continue;
+    if(o.inPlay||!o.book||e.selectedBook&&o.book!==e.selectedBook)continue;
     const push=(market,line,over,price)=>{if(market>=0&&price>1)quotes.push({market,line,over,price,book:o.book,source,expires})};
     const total=markets.findIndex(m=>m.category==='Partido'&&m.label===totalLabel(e));
     if(o.totalMarket)o.totalMarket.prices.forEach((p,i)=>push(total,o.totalMarket.line,i===0,p));
@@ -125,7 +125,7 @@ export function trendDesk(node,e,g,stamp,players=[],api){
     if(market>=0)prop.prices.forEach((price,i)=>quotes.push({market,line:prop.line,over:i===0,price,book:prop.book,expires:Date.parse(prop.quoteTime)+3600000,source:'Mercado de jugador'}));
    }
    const f=e.sport==='soccer'&&feedName(e);
-   if(f){try{const d=await file(f),match=matchRow(d.rows,e);if(match&&Date.now()-Date.parse(d.modified)<86400000)read(board(match),'Archivo Football-Data · '+d.modified,Date.parse(d.modified)+86400000)}catch{}}
+   if(f){try{const d=await file(f),match=matchRow(d.rows,e);if(match&&Date.parse(d.modified)<=Date.now()&&Date.now()-Date.parse(d.modified)<7*86400000)read(board(match),'Archivo Football-Data · '+d.modified,Date.parse(d.modified)+7*86400000)}catch{}}
    const now=Date.now(),usable=quotes.filter(q=>q.expires>now&&!quotes.some(x=>x.source==='Ficha del partido'&&x.expires>now&&q.source!==x.source&&x.market===q.market&&x.line===q.line&&x.over===q.over&&x.book===q.book));
    const rows=rankLines(e,g,markets,usable,Date.now()).slice(0,3).map(r=>({...r,value:r.edge>0,archive:r.source.startsWith('Archivo'),why:r.why+' '+r.source+'. Margen estimado '+(r.edge*100).toFixed(1)+' %.',expires:Math.min(Date.parse(e.date),r.expires)}));
    const used=new Set(rows.map(r=>r.marketKey.split('|').at(-1)));
