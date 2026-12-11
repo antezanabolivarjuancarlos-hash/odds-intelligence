@@ -112,8 +112,8 @@ import {validateLeague} from './web/validation.mjs';
 {
  const {default:worker}=await import('./worker.mjs');
  const prefixes=[];
- const bucket={async list({prefix}){prefixes.push(prefix);return {objects:[]}}};
- const req=key=>worker.fetch(new Request('https://test.invalid/api/ledger',{headers:key?{'X-Pick-Device':key}:{}}),{BUCKET:bucket});
+ const bucket={async head(){return {uploaded:new Date()}},async list({prefix}){prefixes.push(prefix);return {objects:[]}}};
+ const req=key=>worker.fetch(new Request('https://test.invalid/api/ledger',{headers:{'oai-authenticated-user-id':'test',...(key?{'X-Pick-Device':key}:{})}}),{BUCKET:bucket});
  assert.equal((await req()).status,403);assert.equal(prefixes.length,0);
  for(const key of ['a','b','a'])assert.equal((await req(key.repeat(64))).status,200);
  assert.notEqual(prefixes[0],prefixes[1]);assert.equal(prefixes[0],prefixes[2]);
@@ -395,4 +395,25 @@ import {sportsEvents,unionRows} from './web/globalboard.mjs';
  const listing=await tennisDay('2026-12-10','all',async()=>({events:[]}),async()=>({events:[]}),null,async()=>({events:[fields]}),async()=>({events:[{...fields,strStatus:'FT',intHomeScore:'2',intAwayScore:'1'}]}));
  assert.equal(listing.rows.length,1);assert.equal(listing.rows[0].state,'post');
  console.log('NFL · '+week.length+' partidos en la semana y diez antecedentes por equipo de '+entry.teams.map(t=>t.name).join('–')+'. Tenis · marcadores y antecedentes comprobados.');
+}
+{
+ const {default:worker}=await import('./worker.mjs');
+ let record=null,created=0;
+ const bucket={head:async()=>record,put:async(k,v,o)=>{assert.equal(o.onlyIf.etagDoesNotMatch,'*');if(!record){record={uploaded:new Date()};created++}}};
+ const call=(path,user,method='GET')=>worker.fetch(new Request('https://app.test'+path,{method,headers:{Origin:'https://app.test',...(user?{'oai-authenticated-user-id':user}:{})}}),{BUCKET:bucket});
+ assert.equal((await call('/api/source/prices/fixtures')).status,401);
+ assert.equal((await (await call('/api/access','a')).json()).state,'new');
+ assert.equal((await call('/acceso','a','POST')).status,303);
+ assert.equal((await (await call('/api/access','a')).json()).state,'active');
+ await call('/acceso','a','POST');assert.equal(created,1);
+ record.uploaded=new Date(Date.now()-48*3600000-1);assert.equal((await call('/api/source/prices/fixtures','a')).status,403);
+ assert.match(await (await call('/','a')).text(),/terminó/);
+}
+{
+ const {matchMarkets}=await import('./web/desk-analysis.mjs'),{respond}=await import('./web/chat.mjs');
+ const now=Date.now(),e={state:'pre',date:new Date(now+86400000).toISOString(),captureTime:new Date(now).toISOString(),sport:'soccer',teams:[{name:'Barcelona',short:'BAR'},{name:'Valencia',short:'VAL'}],offers:[{book:'Casa',prices:[1.3,4,8],totalMarket:{line:2.5,prices:[1.7,2]}}],specials:[{book:'Casa',line:6.5,key:'corners',side:0,prices:[1.80,1.90],quoteTime:new Date(now).toISOString()}]};
+ const groups=e.analysisSeries=[0,1].map(i=>Array.from({length:10},()=>({date:'2026-11-10',rival:'Otro',a:i?0:3,b:i?3:0,forTeam:{corners:i?2:8},totals:{corners:10}})));
+ const rows=matchMarkets(e,groups);assert.equal(rows.length,3);assert.ok(rows.every(x=>x.price>=1.4||!x.eligible));
+ const response=respond('Barcelona hace más de 6 córners',e);assert.equal(response.q.line,6.5);assert.match(response.html,/Casa · 1.80/);assert.match(response.html,/10\/10/);
+ assert.match(respond('recomendación final',e).html,/Casa/);
 }

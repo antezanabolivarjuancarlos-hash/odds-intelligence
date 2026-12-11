@@ -120,6 +120,12 @@ export function trendDesk(node,e,g,stamp,players=[],api){
    if(Date.now()-stamp<120000)read(e.offers,'Ficha del partido',stamp+120000);
 
    else {const fresh=await houseBoard({...e,offers:[]});read(fresh.offers,'Consulta automática',Date.now()+120000)}
+   for(const q of e.specials||[]){
+    if(e.selectedBook&&q.book!==e.selectedBook)continue;
+    const labels=q.side<0?{corners:'Córners',points:'Puntos totales',goals:'Goles'}:{corners:'Córners del equipo',points:'Puntos del equipo',goals:'Goles del equipo'};
+    const market=markets.findIndex(m=>m.label===labels[q.key]&&(q.side<0?m.category==='Partido':m.subject===e.teams[q.side].name));
+    if(market>=0)q.prices.forEach((price,i)=>quotes.push({market,line:q.line,over:i===0,price,book:q.book,expires:Date.parse(q.quoteTime)+3600000,source:'Mercado publicado'}));
+   }
    for(const prop of e.props||[]){
     const market=markets.findIndex(m=>m.category==='Jugador'&&m.subject.split(' · ')[0].toLowerCase()===prop.player.toLowerCase()&&m.label===({pts:'Puntos',reb:'Rebotes',ast:'Asistencias',three:'Triples',pra:'Puntos + rebotes + asistencias'}[prop.stat]));
     if(market>=0)prop.prices.forEach((price,i)=>quotes.push({market,line:prop.line,over:i===0,price,book:prop.book,expires:Date.parse(prop.quoteTime)+3600000,source:'Mercado de jugador'}));
@@ -127,15 +133,8 @@ export function trendDesk(node,e,g,stamp,players=[],api){
    const f=e.sport==='soccer'&&feedName(e);
    if(f){try{const d=await file(f),match=matchRow(d.rows,e);if(match&&Date.parse(d.modified)<=Date.now()&&Date.now()-Date.parse(d.modified)<7*86400000)read(board(match),'Archivo Football-Data · '+d.modified,Date.parse(d.modified)+7*86400000)}catch{}}
    const now=Date.now(),usable=quotes.filter(q=>q.expires>now&&!quotes.some(x=>x.source==='Ficha del partido'&&x.expires>now&&q.source!==x.source&&x.market===q.market&&x.line===q.line&&x.over===q.over&&x.book===q.book));
-   const rows=rankLines(e,g,markets,usable,Date.now()).slice(0,3).map(r=>({...r,value:r.edge>0,archive:r.source.startsWith('Archivo'),why:r.why+' '+r.source+'. Margen estimado '+(r.edge*100).toFixed(1)+' %.',expires:Math.min(Date.parse(e.date),r.expires)}));
-   const used=new Set(rows.map(r=>r.marketKey.split('|').at(-1)));
-   for(const m of strongLines(e,g,players)){
-    if(rows.length>=3)break;
-    if(used.has(m.label))continue;
-    used.add(m.label);
-    rows.push({title:m.subject+' · '+m.title,why:m.hits+'/10 en su historial. Sin cuota publicada comparable para esta selección.',min:m.floor});
-   }
-   renderChoices(result,rows,e,'Todavía no hay diez registros comparables ni una tendencia verificable para este partido.');
+   const rows=rankLines(e,g,markets,usable.filter(q=>q.price>=1.4),Date.now()).slice(0,3).map(r=>({...r,value:r.edge>0,archive:r.source.startsWith('Archivo'),why:r.why+' '+r.source+'. Margen estimado '+(r.edge*100).toFixed(1)+' %.',expires:Math.min(Date.parse(e.date),r.expires)}));
+   renderChoices(result,rows,e,'Ninguna tendencia tiene una línea comparable de casa con cuota desde 1,40 y muestra suficiente. Puedes revisar los mercados analizados del encuentro.');
   }catch{result.textContent='No se pudo completar la consulta. Pulsa Analizar tendencia para reintentar.'}finally{button.disabled=false}
  };
 }

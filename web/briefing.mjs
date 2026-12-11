@@ -5,8 +5,13 @@ const leagueCountry={'eng.1':'GB','eng.2':'GB','esp.1':'ES','ita.1':'IT','ger.1'
 const status={out:'baja',doubtful:'duda',questionable:'en evaluación',suspended:'suspendido',i:'lesionado',s:'suspendido',u:'no disponible',d:'duda'};
 const shortTime=t=>new Date(t).toLocaleString('es-BO',{timeZone:'America/La_Paz'});
 export function facts(e,d){
- const competition=d.header?.competitions?.[0]||{},info=d.gameInfo||{},venue=info.venue||{};
- const refs=(info.officials?.length?info.officials:competition.officials||[]).map(v=>[v.displayName||v.fullName||v.athlete?.displayName||[v.firstName,v.lastName].filter(Boolean).join(' '),v.position?.displayName||v.position?.name].filter(Boolean).join(' · ')).filter(Boolean);
+ const competition=d.header?.competitions?.find(x=>String(x.id)===String(e.id))||d.header?.competitions?.[0]||{},info=d.gameInfo||{},venue=info.venue||{};
+ const officials=[...(info.officials||[]),...(competition.officials||[]),...(d.officials||[])];
+ const role=v=>String(v.position?.displayName||v.position?.name||v.type?.text||v.role||'');
+ const lead=officials.filter(v=>/^(referee|head referee|árbitro principal|arbitro|main referee|center referee)$/i.test(role(v)));
+ const relevant=e.sport==='soccer'?(lead.length?lead:officials.filter(v=>!role(v))):officials;
+ const refs=[...new Set(relevant.map(v=>[v.displayName||v.fullName||v.official?.displayName||v.athlete?.displayName||[v.firstName,v.lastName].filter(Boolean).join(' '),role(v)].filter(Boolean).join(' · ')).filter(Boolean))];
+
  const teams=e.teams.map(t=>{
   const group=d.rosters?.find(g=>String(g.team?.id)===String(t.id));
   const starters=(group?.roster||[]).filter(x=>x.starter===true).map(x=>x.athlete?.displayName).filter(Boolean);

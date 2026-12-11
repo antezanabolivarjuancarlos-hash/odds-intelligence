@@ -203,7 +203,7 @@ async function regionalLines(u,env){
   const [catalog,events]=await Promise.all([read('bookmakers',{},3600000),read('events/search',{query:home,status:'upcoming'},180000)]);
   const books=catalog.map(b=>typeof b==='string'?b:b.name).filter(n=>['1xbet','metabet','micasino','micasinocom'].includes(norm(n)));
   const ev=events.find(x=>x.sport?.slug===sports[sport]&&norm(x.home)===norm(home)&&norm(x.away)===norm(away)&&Math.abs(Date.parse(x.date)-Date.parse(date))<=1800000);
-  const offers=[],props=[];
+  const offers=[],props=[],specials=[];
   if(ev&&books.length){
    const data=await read('odds',{eventId:ev.id,bookmakers:books.join(',')},60000);
    for(const [book,markets] of Object.entries(data.bookmakers||{}))for(const m of markets){
@@ -213,18 +213,55 @@ async function regionalLines(u,env){
      if(m.name==='ML'&&prices.every(x=>x>1))offers.push({book,prices,quoteTime});
      const line=Number(v.hdp),pair=[Number(v.over),Number(v.under)];
      if(!(line>=0&&line%1===.5&&pair.every(x=>x>1)))continue;
+     const marketName=m.name.toLowerCase().trim();
+     const special={'total corners':['corners',-1],'corners totals':['corners',-1],'home team total corners':['corners',0],'away team total corners':['corners',1],'home team total goals':['goals',0],'away team total goals':['goals',1],'home team total points':['points',0],'away team total points':['points',1]}[marketName];
+     if(special)specials.push({book,quoteTime,key:special[0],side:special[1],line,prices:pair});
      if(m.name==='Totals')offers.push({book,prices:[],totalMarket:{line,prices:pair},quoteTime});
      const stat={'Player Props - Points':'pts','Player Props - Rebounds':'reb','Player Props - Assists':'ast','Player Props - Threes':'three','Player Props - Points + Rebounds + Assists':'pra'}[m.name];
      if(stat&&v.label)props.push({book,quoteTime,stat,player:v.label,line,prices:pair});
     }
    }
   }
-  return reply({offers,props,status:ev?'matched':'unmatched'});
+  return reply({offers,props,specials,status:ev?'matched':'unmatched'});
  }catch{return reply({offers:[],props:[]},503)}
 }
 
+const trialDuration=48*3600000;
+function accessPage(status){
+ const signed=status.state!=='anonymous';
+ const msg={paid:'Tu cuenta tiene acceso habilitado.',anonymous:'Inicia sesión para comenzar tu prueba gratuita de 48 horas.',new:'Activa tu prueba gratuita. Las 48 horas empiezan cuando pulses el botón.',active:'Tu acceso vence el '+new Date(status.until||0).toLocaleString('es-BO',{timeZone:'America/La_Paz'})+' (Bolivia).',expired:'Tu prueba de 48 horas terminó. El análisis está restringido para esta cuenta.',error:'No se pudo comprobar el acceso. Intenta de nuevo.'}[status.state];
+ const action=!signed?'<a href="/signin-with-chatgpt?return_to=%2Facceso" target="_top">Iniciar sesión</a>':['active','paid'].includes(status.state)?'<a href="/">Abrir cartelera</a>':status.state==='new'?'<form method="post" action="/acceso"><button>Empezar mis dos días gratis</button></form>':'';
+ return new Response('<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Mi acceso · Analista J.C.</title><link rel="stylesheet" href="/style.css"><main class="access"><h1>Analista J.C.</h1><article class="panel"><h2>Mi acceso</h2><p>'+msg+'</p>'+action+(status.account?'<p>Referencia de cuenta</p><code style="overflow-wrap:anywhere">'+status.account+'</code>':'')+'</article></main></html>',{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'private, no-store','Vary':'Cookie'}});
+}
+async function trialAccess(request,env,start=false){
+ const id=request.headers.get('oai-authenticated-user-id');if(!id)return {state:'anonymous'};
+ try{
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(id));
+  const account=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+  if(String(env.JC_PAID_ACCOUNT_REFS||'').split(',').some(k=>k.trim()===account))return {state:'paid',account};
+  const key='accounts/'+account+'/trial';
+  let record=await env.BUCKET.head(key);
+  if(!record&&start){await env.BUCKET.put(key,'1',{onlyIf:{etagDoesNotMatch:'*'}});record=await env.BUCKET.head(key)}
+  if(!record)return {state:'new'};
+  const until=new Date(record.uploaded).getTime()+trialDuration;
+  if(!Number.isFinite(until))return {state:'error'};
+  return {state:Date.now()<until?'active':'expired',until,account};
+ }catch{return {state:'error'}}
+}
+
 export default {async fetch(request,env){
- const u=new URL(request.url);if(u.pathname==='/api/regional-lines')return regionalLines(u,env);if(u.pathname==='/api/ledger')return ledger(request,env.BUCKET);
+ const u=new URL(request.url),path=u.pathname;
+ if(!['/style.css','/manifest.webmanifest','/icon192.png','/icon512.png','/favicon.ico'].includes(path)){
+  const start=path==='/acceso'&&request.method==='POST';
+  if(start&&request.headers.get('Origin')!==u.origin)return reply({},403);
+  const access=await trialAccess(request,env,start);
+  const permitted=['active','paid'].includes(access.state);
+  if(start&&permitted)return Response.redirect(u.origin+'/',303);
+  if(path==='/api/access')return reply(access);
+  if(path==='/acceso'||(!permitted&&['/','/index.html'].includes(path)))return accessPage(access);
+  if(!permitted)return reply({error:'Acceso restringido',state:access.state},access.state==='error'?503:access.state==='anonymous'?401:403);
+ }
+ if(u.pathname==='/api/regional-lines')return regionalLines(u,env);if(u.pathname==='/api/ledger')return ledger(request,env.BUCKET);
  if(request.method!=='GET')return new Response(null,{status:405});
  const scan=u.pathname.match(/^\/api\/league-scan\/(20\d{2}-\d{2}-\d{2})\/(\d{1,2})$/);if(scan)return scanBatch(scan[1],Number(scan[2]));
  const fm=u.pathname.match(/^\/api\/fotmob-day\/(20\d{2}-\d{2}-\d{2})$/);
@@ -234,6 +271,16 @@ export default {async fetch(request,env){
  if(u.pathname==='/api/openliga-round'){const groups=await Promise.allSettled(['bl1','bl2','bl3','dfb'].map(async l=>{
   const r=await fetch('https://api.openligadb.de/getmatchdata/'+l,{signal:AbortSignal.timeout(6500),cf:{cacheTtl:900}});if(!r.ok)throw Error();const rows=await r.json();if(!Array.isArray(rows))throw Error();return rows;
  }));const good=groups.filter(x=>x.status==='fulfilled');return good.length?reply({events:good.flatMap(x=>x.value),partial:good.length!==groups.length}):reply({},503)}
+ const officialMatch=u.pathname.match(/^\/api\/match-official\/(sofa|fotmob)\/(\d{1,14})$/);
+ if(officialMatch){
+  const [,source,id]=officialMatch;
+  const endpoint=source==='sofa'?'https://www.sofascore.com/api/v1/event/'+id:'https://www.fotmob.com/api/data/matchDetails?matchId='+id;
+  try{const r=await fetch(endpoint,{signal:AbortSignal.timeout(5000),cf:{cacheTtl:600}});if(!r.ok)throw Error();
+   const d=await r.json(),official=source==='sofa'?d.event?.referee:d.content?.matchFacts?.infoBox?.Referee;
+   const ref=official?.name||official?.text;if(typeof ref!=='string'||!ref.trim())return reply({ref:null});
+   return reply({ref:ref.trim()});
+  }catch{return reply({},503)}
+ }
  const sfstats=u.pathname.match(/^\/api\/sofa-stats\/(\d{1,14})$/);
  if(sfstats){try{const r=await fetch('https://www.sofascore.com/api/v1/event/'+sfstats[1]+'/statistics',{signal:AbortSignal.timeout(6500),cf:{cacheTtl:45}});if(!r.ok)throw Error();const d=await r.json();const all=d.statistics?.find(x=>x.period==='ALL');if(!all)throw Error();return reply({stats:all.groups.flatMap(g=>g.statisticsItems||[]).filter(x=>x.name&&x.home!=null&&x.away!=null).map(({name,home,away})=>({name,home,away}))})}catch{return reply({},503)}}
  const soccerDay=u.pathname.match(/^\/api\/soccer-day\/(20\d{2}-\d{2}-\d{2})$/);
@@ -290,5 +337,5 @@ export default {async fetch(request,env){
  }
  return new Response(r.body,{headers:{'Content-Type':'application/json','Cache-Control':'no-store'}})}catch{return reply({},503)}}
  const asset=assets[u.pathname==='/'?'index.html':u.pathname.slice(1)];if(!Array.isArray(asset))return new Response(null,{status:404});
- return new Response(asset[2]?Uint8Array.from(atob(asset[1]),c=>c.charCodeAt(0)):asset[1],{headers:{'Content-Type':asset[0],'X-Content-Type-Options':'nosniff'}});
+ return new Response(asset[2]?Uint8Array.from(atob(asset[1]),c=>c.charCodeAt(0)):asset[1],{headers:{'Content-Type':asset[0],'X-Content-Type-Options':'nosniff','Cache-Control':'private, no-store'}});
 }};
