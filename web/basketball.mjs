@@ -1,5 +1,6 @@
+import {boxTeams,withTeamStats} from './boxes.mjs';
 const metrics={pts:'Puntos',reb:'Rebotes',ast:'Asistencias',three:'Triples',pra:'Puntos + rebotes + asistencias'};
-const labels={pts:'PTS',reb:'REB',ast:'AST',three:'3PT',min:'MIN'};
+const labels={pts:'PTS',reb:'REB',ast:'AST',three:'3PT',min:'MIN',stl:'STL',blk:'BLK',to:'TO',ft:'FT',fg:'FG',oreb:'OREB',dreb:'DREB',pf:'PF'};
 const avg=a=>a.length?a.reduce((s,x)=>s+x,0)/a.length:null;
 const mean=(a,key)=>avg(a.map(x=>x[key]).filter(Number.isFinite));
 const fmt=x=>Number.isFinite(x)?x.toFixed(1):'—';
@@ -13,12 +14,12 @@ export function extractPlayers(d){
   for(const group of side.statistics||[]){
    for(const p of group.athletes||[]){
     if(!p.athlete?.id||p.didNotPlay||!p.stats?.length)continue;
-    const result={id:p.athlete.id,name:p.athlete.displayName,starter:p.starter};
+    const result={id:p.athlete.id,name:p.athlete.displayName,photo:p.athlete.headshot?.href||p.athlete.headshot,starter:p.starter};
     for(const [key,label] of Object.entries(labels)){
      const raw=p.stats[group.labels?.indexOf(label)];
      if(raw==null||String(raw).trim()==='')continue;
      let s=String(raw);
-     if(key==='three')s=s.split('-')[0];
+     if(['three','fg','ft'].includes(key))s=s.split('-')[0];
      let value=key==='min'&&/^\d+:\d{2}$/.test(s)?Number(s.split(':')[0])+Number(s.split(':')[1])/60:Number(s);
      if(Number.isFinite(value)&&value>=0)result[key]=value;
     }
@@ -39,8 +40,10 @@ export function evaluateLine(logs,key,line){
 const cached=new Map(),pending=new Map();
 function fetchBox(id,api){
  if(cached.has(id))return Promise.resolve(cached.get(id));
- if(!pending.has(id))pending.set(id,api('sports/basketball/nba/summary?event='+id,0,true).then(extractPlayers).then(data=>{
-  if(Object.keys(data).length){cached.set(id,data);if(cached.size>250)cached.delete(cached.keys().next().value)}return data;
+ if(!pending.has(id))pending.set(id,api('sports/basketball/nba/summary?event='+id,0,true).then(payload=>({
+  players:extractPlayers(payload),teams:boxTeams(payload,'basketball','nba')
+ })).then(data=>{
+  if(Object.keys(data.players).length||data.teams.length){cached.set(id,data);if(cached.size>250)cached.delete(cached.keys().next().value)}return data;
  }).finally(()=>pending.delete(id)));
  return pending.get(id);
 }
@@ -49,8 +52,8 @@ function collect(e,records,rosters,injuries){
   const players=new Map();
   for(const r of records[i].sort((a,b)=>b.date.localeCompare(a.date))){
    for(const player of r.data[team.id]||[]){
-    if(!players.has(player.id))players.set(player.id,{team:team.short,id:player.id,name:player.name,logs:[]});
-    players.get(player.id).logs.push({...player,date:r.date,rival:r.rival});
+    if(!players.has(player.id))players.set(player.id,{team:team.short,side:i,id:player.id,name:player.name,photo:player.photo,logs:[]});
+    players.get(player.id).logs.push({...player,date:r.date,rival:r.rival,home:r.home,neutral:r.neutral,source:"ESPN"});
    }
   }
   const roster=rosters[i]?.athletes;
@@ -58,7 +61,7 @@ function collect(e,records,rosters,injuries){
   return [...players.values()].map(p=>{
    const member=roster?.find(x=>x.id===p.id);
    const flag=issues.find(x=>x.athlete?.id===p.id||x.athlete?.displayName===p.name)||member?.injuries?.[0];
-   return {...p,member:!!member,flag:flag?.status||flag?.type?.description||'',issueDate:flag?.date,minutes:mean(p.logs,'min')};
+   return {...p,photo:p.photo||member?.headshot?.href,member:!!member,flag:flag?.status||flag?.type?.description||'',issueDate:flag?.date,minutes:mean(p.logs,'min')};
   });
  }).sort((a,b)=>b.minutes-a.minutes);
 }
@@ -67,11 +70,11 @@ export async function showNBA(e,series,span,api,active,el,onStrong){
  const prefix='sports/basketball/nba/';
  const context=Promise.all([...e.teams.map(t=>api(prefix+'teams/'+t.id+'/roster',180000)),api(prefix+'injuries',90000)].map(x=>x.catch(()=>null)));
  const jobs=series.flatMap((g,i)=>g.slice(0,Math.max(10,span)).map(game=>({game,i}))).filter(x=>x.game.id);
- let next=0,done=0;const records=[[],[]];
- async function work(){while(active()&&next<jobs.length){const {game,i}=jobs[next++];try{const data=await fetchBox(game.id,api);if(data[e.teams[i].id]?.length)records[i].push({...game,data})}catch{}done++;if(active())el.querySelector('p').textContent='Planillas revisadas: '+done+' de '+jobs.length}}
+ let next=0,done=0;const records=[[],[]],enriched=series.map(g=>[...g]);
+ async function work(){while(active()&&next<jobs.length){const {game,i}=jobs[next++];try{const {players:data,teams}=await fetchBox(game.id,api);enriched[i][series[i].indexOf(game)]=withTeamStats(game,teams,e.teams[i]);if(data[e.teams[i].id]?.length)records[i].push({...game,data})}catch{}done++;if(active())el.querySelector('p').textContent='Planillas revisadas: '+done+' de '+jobs.length}}
  await Promise.all(Array.from({length:4},work));
  const [r0,r1,inj]=await context;if(!active())return;
- const allPlayers=collect(e,records,[r0,r1],inj);onStrong?.(allPlayers.map(p=>({...p,vipAvailable:!!inj?.timestamp&&Math.abs(Date.now()-Date.parse(inj.timestamp))<86400000&&p.member&&!p.flag&&mean(p.logs.slice(0,5),'min')>=20,logs:p.logs.filter(g=>series[e.teams.findIndex(t=>t.short===p.team)]?.slice(0,10).some(x=>x.date===g.date))})));
+ const allPlayers=collect(e,records,[r0,r1],inj);onStrong?.(allPlayers.map(p=>({...p,vipAvailable:!!inj?.timestamp&&Math.abs(Date.now()-Date.parse(inj.timestamp))<86400000&&p.member&&!p.flag&&mean(p.logs.slice(0,5),'min')>=20,logs:p.logs.filter(g=>series[e.teams.findIndex(t=>t.short===p.team)]?.slice(0,10).some(x=>x.date===g.date))})),enriched);
  const players=allPlayers.map(p=>({...p,vipAvailable:!!inj?.timestamp&&Math.abs(Date.now()-Date.parse(inj.timestamp))<86400000&&p.member&&!p.flag&&mean(p.logs.slice(0,5),'min')>=20,logs:p.logs.filter(g=>series[e.teams.findIndex(t=>t.short===p.team)]?.slice(0,span).some(x=>x.date===g.date))})).filter(p=>p.logs.length).map(p=>({...p,minutes:mean(p.logs,'min')}));
  const pre=e.state==='pre'&&Date.parse(e.date)>Date.now();
  const recentReport=inj?.timestamp&&Math.abs(Date.now()-Date.parse(inj.timestamp))<86400000;

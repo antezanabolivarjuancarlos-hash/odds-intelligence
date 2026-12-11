@@ -92,12 +92,12 @@ export function publishedRows(e){
  for(const o of [...(e.references||[]),...(e.offers||[])]){
   if(!o.book||o.inPlay)continue;
   o.prices?.forEach((p,i)=>add(o,'Resultado · '+labels[i],p));
-  const m=o.totalMarket;if(m&&Number.isFinite(m.line))m.prices.forEach((p,i)=>add(o,(i?'Menos':'Más')+' de '+m.line+(e.sport==='soccer'?' goles':' puntos'),p));
+  const m=o.totalMarket;if(e.sport!=='tennis'&&m&&Number.isFinite(m.line))m.prices.forEach((p,i)=>add(o,(i?'Menos':'Más')+' de '+m.line+(e.sport==='soccer'?' goles':' puntos'),p));
   const h=o.handicap;if(h&&Number.isFinite(h.line))h.prices.forEach((p,i)=>{const line=i?-h.line:h.line;add(o,'Hándicap · '+e.teams[i].name+' '+(line>0?'+':'')+line,p)});
  }
  for(const q of e.specials||[]){
   if(Date.now()-Date.parse(q.quoteTime)>=3600000)continue;
-  q.prices.forEach((p,i)=>add(q,(q.side<0?'Partido':e.teams[q.side].name)+' · '+(i?'menos':'más')+' de '+q.line+' '+({points:'puntos',goals:'goles',corners:'córners'}[q.key]),p));
+  q.prices.forEach((p,i)=>add(q,(q.side<0?'Partido':e.teams[q.side].name)+' · '+(i?'menos':'más')+' de '+q.line+' '+({points:'puntos',goals:'goles',corners:'córners',games:'juegos',sets:'sets'}[q.key]),p));
  }
  const stats={pts:'puntos',reb:'rebotes',ast:'asistencias',three:'triples',pra:'puntos + rebotes + asistencias'};
  for(const q of e.props||[]){

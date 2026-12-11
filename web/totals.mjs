@@ -4,14 +4,18 @@ export const markets=[
  ['half','Goles en la primera parte',[.5,1.5]],['red','Rojas',[.5]],
  ['target','Remates a puerta',[7.5,8.5,9.5]],['shots','Remates totales',[21.5,23.5,25.5]],['fouls','Faltas',[20.5,23.5,26.5]]
 ];
-const esp={offsides:'offsides',yellow:'yellowCards',red:'redCards',corners:'wonCorners',target:'shotsOnTarget',shots:'totalShots',fouls:'foulsCommitted'};
+const esp={half:'firstHalfGoals',offsides:'offsides',yellow:'yellowCards',red:'redCards',corners:'wonCorners',target:'shotsOnTarget',shots:'totalShots',fouls:'foulsCommitted'};
 export function addDetails(series,histories){
  return series.map((group,i)=>group.map(g=>{
   const h=histories[i].find(x=>x.id&&g.id===x.id);if(!h)return g;
   const totals={...g.totals};
   for(const [key,stat] of Object.entries(esp))if(totals[key]==null&&[h.own[stat],h.allowed[stat]].every(Number.isFinite))totals[key]=h.own[stat]+h.allowed[stat];
   const forTeam={...g.forTeam};for(const [key,stat] of Object.entries(esp))if(Number.isFinite(h.own[stat]))forTeam[key]=h.own[stat];
-  return {...g,totals,forTeam};
+  for(const key of ['saves','possessionPct','totalPasses','accuratePasses','totalCrosses','totalTackles','interceptions']){
+   if(Number.isFinite(h.own[key]))forTeam[key]=h.own[key];
+   if([h.own[key],h.allowed[key]].every(Number.isFinite))totals[key]=h.own[key]+h.allowed[key];
+  }
+  return {...g,totals,forTeam,statsSource:g.statsSource?'ESPN · '+g.statsSource:'ESPN'};
  }));
 }
 export function matchMarkets(series,n,custom=null){

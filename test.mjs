@@ -417,3 +417,74 @@ import {sportsEvents,unionRows} from './web/globalboard.mjs';
  const response=respond('Barcelona hace más de 6 córners',e);assert.equal(response.q.line,6.5);assert.match(response.html,/Casa · 1.80/);assert.match(response.html,/10\/10/);
  assert.match(respond('recomendación final',e).html,/Casa/);
 }
+{
+  const {historyMarkets,initialSelection,evaluateTrend,quotesFor,sample:measure}=await import('./web/trend-data.mjs');
+  const {respond}=await import('./web/chat.mjs');
+  const now=Date.now(),stamp=new Date(now).toISOString();
+  const game={sport:'basketball',teams:[{name:'Boston Celtics',short:'BOS'},{name:'San Antonio Spurs',short:'SA'}],
+    state:'pre',date:new Date(now+86400000).toISOString(),captureTime:stamp};
+  // Regression sample from the supplied card, most recent appearance first.
+  const player={id:'50',team:'BOS',side:0,name:'Neemias Queta',logs:[8,10,12,12,12,11,21,6,15,17].map((pts,i)=>({
+    pts,reb:5,rival:i===4?'SA':'ATL',min:21,date:'2026-11-'+(29-i),home:i%2===0
+  }))};
+  game.props=[{book:'Casa',quoteTime:stamp,player:player.name,stat:'pts',line:7.5,prices:[1.65,2.2]}];
+  const rows=game.trendRows=historyMarkets(game,[[],[]],[player]);
+  const row=rows.find(r=>r.key==='pts'),selection=game.trendSelection=initialSelection(game,row);
+  const stats=evaluateTrend(game,row,selection);
+  assert.equal(stats.own.hits,9);assert.equal(stats.own.mean,12.4);assert.equal(stats.direct.value,12);
+  assert.equal(stats.quote.price,1.65);
+  assert.equal(evaluateTrend(game,row,{...selection,over:false}).quote.price,2.2);
+  assert.equal(evaluateTrend(game,row,{...selection,line:8.5}).quote,undefined);
+  assert.equal(quotesFor({...game,selectedBook:'Otra'},row).length,0);
+  assert.equal(quotesFor(game,row,now+121000).length,0);
+  const first=respond('¿Queta llega al menos a 8 puntos?',game);
+  assert.match(first.html,/9\/10/);assert.equal(first.q.line,7.5);
+  const raised=respond('¿Y si sube la línea?',game,first.q);
+  assert.match(raised.html,/8\/10/);assert.match(raised.html,/Valor pendiente/);
+  const five=respond('¿Y en los últimos 5?',game,raised.q);
+  assert.match(five.html,/4\/5/);assert.equal(five.q.line,8.5);
+  assert.equal(respond('¿Y a cuota 1,90?',game,five.q).q.price,1.9);
+  assert.equal(respond('Queta menos de 6 rebotes',game).q.over,false);
+  assert.equal(measure(row.logs,{...selection,venue:'away'}).n,5);
+  const partial=measure([{value:0},{value:null},{value:4},{}],{...selection,line:4,over:false});
+  assert.deepEqual([partial.n,partial.hits,partial.pushes,partial.missing],[2,1,1,2]);
+}
+{
+  const {previousRows}=await import('./web/past-games.mjs');
+  const {historyMarkets,initialSelection,evaluateTrend}=await import('./web/trend-data.mjs');
+  const {seasonHistory}=await import('./web/tennis.mjs');
+  const {respond}=await import('./web/chat.mjs');
+  const e={sport:'tennis',state:'pre',teams:[{name:'Eva Lopez'},{name:'Ana Perez'}],date:'2026-12-11T19:00:00Z'};
+  const record=['20261014','Ana Perez','Eva Lopez','7-6(4) 6-3','WTA',1,7,2,1,3,4,3,8,6];
+  const groups=e.tennisHistory=seasonHistory(e,[record,record]);
+  assert.equal(groups[0].length,1);
+  assert.deepEqual(groups.map(g=>[g[0].gamesWon,g[0].gamesLost,g[0].aces,g[0].breaks,g[0].tieBreak]),[[9,13,2,1,1],[13,9,7,2,1]]);
+  e.trendRows=historyMarkets(e,groups);
+  const aces=respond('Eva Lopez al menos 2 aces',e);
+  assert.match(aces.html,/1\/1/);assert.equal(aces.q.line,1.5);
+  assert.match(respond('¿Y la rival?',e,aces.q).html,/Ana Perez/);
+  const r=e.trendRows.find(r=>r.key==='games');
+  assert.equal(evaluateTrend(e,r,initialSelection(e,r)).own.mean,22);
+  const old={id:1,start:Date.parse('2026-11-01')/1000,teams:[{id:1,name:'Ana'},{id:2,name:'Eva'}],
+    scores:[{current:2,period1:6,period2:7},{current:0,period1:4,period2:5}]};
+  const past=previousRows(e,'sofa','2',[old,old,{...old,id:2,start:Date.parse(e.date)/1000},{...old,id:3,detail:'Retired'}]);
+  assert.equal(past.length,1);assert.equal(past[0].gamesWon,9);
+}
+{
+  const {boxTeams,withTeamStats,nflPlayers}=await import('./web/boxes.mjs');
+  const {historyMarkets}=await import('./web/trend-data.mjs');
+  const {respond}=await import('./web/chat.mjs');
+  const team={id:'1',abbreviation:'LAR'};
+  const box={header:{competitions:[{status:{type:{completed:true}},competitors:[{id:'1',linescores:[7,10,0,3].map(value=>({value}))}]}]},
+    boxscore:{teams:[{team,statistics:[{name:'totalYards',displayValue:'337'}]},{team:{id:'2'},statistics:[{name:'totalYards',displayValue:'281'}]}],
+      players:[{team,statistics:[{name:'passing',labels:['C/ATT','YDS','TD'],athletes:[{athlete:{id:'55',displayName:'Quarter Jones'},stats:['20/26','279','2']}]}]}]}};
+  const parts=boxTeams(box,'football','nfl');
+  const g=withTeamStats({a:20,b:17,rival:'NE'},parts,{short:'LA'});
+  assert.equal(g.forTeam.half,17);assert.equal(g.totals.totalYards,618);
+  const qb=nflPlayers(box)['1'][0];assert.equal(qb.completions,20);
+  const e={sport:'football',state:'post',teams:[{name:'Rams',short:'LA'},{name:'Patriots',short:'NE'}]};
+  e.trendRows=historyMarkets(e,[[g],[]],[{name:qb.name,team:'LA',logs:[{...qb,rival:'NE'}]}]);
+  assert.match(respond('Jones más de 260 yardas de pase',e).html,/1\/1/);
+  assert.ok(e.trendRows.some(r=>r.key==='half'&&r.side===0));
+}
+console.log('Tendencias y chat · datos parciales, rivales, cuotas, cambios de línea y cuatro deportes verificados.');

@@ -11,6 +11,6 @@ export function openMatches(rows,date){
  return rows.flatMap(m=>{
   const t=Date.parse(m.matchDateTimeUTC);if(!m.matchID||!m.team1?.teamName||!m.team2?.teamName||!Number.isFinite(t)||day(t)!==date)return [];
   const result=(m.matchResults||[]).find(x=>x.resultTypeID===2);
-  return [{id:'ol-'+m.matchID,event:String(m.matchID),sport:'soccer',external:true,source:'OpenLigaDB',slug:'ol.'+m.leagueId,league:m.leagueName,date:new Date(t).toISOString(),state:m.matchIsFinished?'post':t>Date.now()?'pre':'unknown',detail:'Estado pendiente',teams:[m.team1,m.team2].map((v,i)=>({id:String(v.teamId),name:v.teamName,short:v.shortName||v.teamName,score:result?.['pointsTeam'+(i+1)]??'—'})),offers:[],link:'https://www.openligadb.de/' }];
+  return [{id:'ol-'+m.matchID,event:String(m.matchID),sport:'soccer',external:true,source:'OpenLigaDB',historySlug:({bl1:'ger.1',bl2:'ger.2'})[m.leagueShortcut],slug:'ol.'+m.leagueId,league:m.leagueName,date:new Date(t).toISOString(),state:m.matchIsFinished?'post':t>Date.now()?'pre':'unknown',detail:'Estado pendiente',teams:[m.team1,m.team2].map((v,i)=>({id:String(v.teamId),name:v.teamName,short:v.shortName||v.teamName,score:result?.['pointsTeam'+(i+1)]??'—'})),offers:[],link:'https://www.openligadb.de/' }];
  });
 }

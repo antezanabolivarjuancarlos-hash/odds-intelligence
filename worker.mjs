@@ -175,6 +175,7 @@ async function tennisArchive(year,tour){
   const header=split(lines.shift().replace(/^\uFEFF/,''));
   const cols=['tourney_date','winner_name','loser_name','score','tourney_name','match_num'].map(k=>header.indexOf(k));
   if(cols.some(i=>i<0))throw Error();
+  for(const name of ['w_ace','l_ace','w_df','l_df','w_bpFaced','w_bpSaved','l_bpFaced','l_bpSaved'])cols.push(header.indexOf(name));
   const matches=lines.map(s=>{const cells=split(s);return cols.map(i=>cells[i])}).filter(v=>/^\d{8}$/.test(v[0])&&v[1]&&v[2]&&/^\d+-\d+/.test(v[3])&&!/RET|W\/O|DEF|ABD/i.test(v[3]));
   if(!matches.length)throw Error();
   const data={matches};if(tennisArchiveCache.size>=9)tennisArchiveCache.delete(tennisArchiveCache.keys().next().value);
@@ -216,7 +217,10 @@ async function regionalLines(u,env){
      const marketName=m.name.toLowerCase().trim();
      const special={'total corners':['corners',-1],'corners totals':['corners',-1],'home team total corners':['corners',0],'away team total corners':['corners',1],'home team total goals':['goals',0],'away team total goals':['goals',1],'home team total points':['points',0],'away team total points':['points',1]}[marketName];
      if(special)specials.push({book,quoteTime,key:special[0],side:special[1],line,prices:pair});
-     if(m.name==='Totals')offers.push({book,prices:[],totalMarket:{line,prices:pair},quoteTime});
+     if(sport==='tennis'&&['total games','total sets','games totals','sets totals'].includes(marketName)){
+      specials.push({book,quoteTime,key:marketName.includes('games')?'games':'sets',side:-1,line,prices:pair});
+     }
+     if(m.name==='Totals'&&sport!=='tennis')offers.push({book,prices:[],totalMarket:{line,prices:pair},quoteTime});
      const stat={'Player Props - Points':'pts','Player Props - Rebounds':'reb','Player Props - Assists':'ast','Player Props - Threes':'three','Player Props - Points + Rebounds + Assists':'pra'}[m.name];
      if(stat&&v.label)props.push({book,quoteTime,stat,player:v.label,line,prices:pair});
     }
@@ -281,6 +285,34 @@ export default {async fetch(request,env){
    return reply({ref:ref.trim()});
   }catch{return reply({},503)}
  }
+ const history=u.pathname.match(/^\/api\/past-games\/(sofa|fotmob|db)\/(\d{1,14})$/);
+ if(history){
+  const [,provider,id]=history;
+  const endpoints={
+   sofa:'https://www.sofascore.com/api/v1/team/'+id+'/events/last/0',
+   fotmob:'https://www.fotmob.com/api/data/teams?id='+id,
+   db:'https://www.thesportsdb.com/api/v1/json/123/eventslast.php?id='+id
+  };
+  try{
+   const r=await fetch(endpoints[provider],{signal:AbortSignal.timeout(6500),cf:{cacheTtl:900}});
+   if(!r.ok)throw Error();
+   const d=await r.json();
+   if(provider==='sofa'){
+    const events=(d.events||[]).filter(x=>x.status?.type==='finished').map(x=>({
+     id:x.id,start:x.startTimestamp,code:x.status?.code,detail:x.status?.description,
+     teams:[x.homeTeam,x.awayTeam].map(t=>({id:t?.id,name:t?.name})),scores:[x.homeScore,x.awayScore]
+    }));
+    return reply({events});
+   }
+   if(provider==='fotmob'){
+    const entries=d.fixtures?.allFixtures?.fixtures||d.fixtures?.allFixtures;
+    if(!Array.isArray(entries))throw Error();
+    return reply({events:entries.filter(x=>x.status?.finished).slice(-30).map(({id,home,away,status})=>({id,home,away,status}))});
+   }
+   return reply({events:(d.results||[]).map(x=>({id:x.idEvent,date:x.strTimestamp||x.dateEvent,status:x.strStatus,
+    teams:[x.idHomeTeam,x.idAwayTeam].map((id,i)=>({id,name:i?x.strAwayTeam:x.strHomeTeam})),scores:[x.intHomeScore,x.intAwayScore]}))});
+  }catch{return reply({},503)}
+ }
  const sfstats=u.pathname.match(/^\/api\/sofa-stats\/(\d{1,14})$/);
  if(sfstats){try{const r=await fetch('https://www.sofascore.com/api/v1/event/'+sfstats[1]+'/statistics',{signal:AbortSignal.timeout(6500),cf:{cacheTtl:45}});if(!r.ok)throw Error();const d=await r.json();const all=d.statistics?.find(x=>x.period==='ALL');if(!all)throw Error();return reply({stats:all.groups.flatMap(g=>g.statisticsItems||[]).filter(x=>x.name&&x.home!=null&&x.away!=null).map(({name,home,away})=>({name,home,away}))})}catch{return reply({},503)}}
  const soccerDay=u.pathname.match(/^\/api\/soccer-day\/(20\d{2}-\d{2}-\d{2})$/);
@@ -328,12 +360,25 @@ export default {async fetch(request,env){
  try{let r=await fetch('https://site.api.espn.com/apis/site/v2/'+path+u.search,{signal:AbortSignal.timeout(10000)});if(!r.ok)return reply({},502);
  if(compact){
   const d=await r.json();
-  if(path.startsWith('sports/basketball/nba/')){
-   const players=(d.boxscore?.players||[]).map(t=>({team:{id:t.team?.id},statistics:(t.statistics||[]).map(g=>({labels:g.labels,athletes:(g.athletes||[]).map(p=>({athlete:{id:p.athlete?.id,displayName:p.athlete?.displayName},starter:p.starter,didNotPlay:p.didNotPlay,stats:p.stats}))}))}));
-   return reply({header:{competitions:[{status:d.header?.competitions?.[0]?.status}]},boxscore:{players}});
+  if(path.startsWith('sports/basketball/')||path.startsWith('sports/football/')){
+   const competition=d.header?.competitions?.[0];
+   const competitors=(competition?.competitors||[]).map(t=>({id:t.id??t.team?.id,linescores:t.linescores}));
+   const teams=(d.boxscore?.teams||[]).map(t=>({
+    team:{id:t.team?.id,abbreviation:t.team?.abbreviation},
+    statistics:(t.statistics||[]).map(({name,value,displayValue})=>({name,value,displayValue}))
+   }));
+   const players=(d.boxscore?.players||[]).map(t=>({team:{id:t.team?.id},statistics:(t.statistics||[]).map(g=>({
+    name:g.name,labels:g.labels,athletes:(g.athletes||[]).map(p=>({
+     athlete:{id:p.athlete?.id,displayName:p.athlete?.displayName,headshot:p.athlete?.headshot},
+     starter:p.starter,didNotPlay:p.didNotPlay,stats:p.stats
+    }))
+   }))}));
+   return reply({header:{competitions:[{status:competition?.status,competitors}]},boxscore:{players,teams}});
   }
-  const players=(d.rosters||[]).map(g=>({team:{id:g.team?.id},roster:(g.roster||[]).map(p=>({athlete:{id:p.athlete?.id,displayName:p.athlete?.displayName},starter:p.starter,subbedIn:p.subbedIn,stats:(p.stats||[]).filter(x=>['appearances','totalShots','shotsOnTarget'].includes(x.name)).map(x=>({name:x.name,value:x.value??x.displayValue}))}))}));
-  return reply({header:{competitions:[{status:d.header?.competitions?.[0]?.status}]},boxscore:{teams:(d.boxscore?.teams||[]).map(t=>({team:{id:t.team?.id},statistics:(t.statistics||[]).map(x=>({name:x.name,value:x.value??x.displayValue}))}))},rosters:players});
+  const players=(d.rosters||[]).map(g=>({team:{id:g.team?.id},roster:(g.roster||[]).map(p=>({athlete:{id:p.athlete?.id,displayName:p.athlete?.displayName},starter:p.starter,subbedIn:p.subbedIn,stats:(p.stats||[]).filter(x=>['appearances','totalShots','shotsOnTarget','totalGoals','goalAssists'].includes(x.name)).map(x=>({name:x.name,value:x.value??x.displayValue}))}))}));
+  const match=d.header?.competitions?.[0];
+  const competitors=(match?.competitors||[]).map(t=>({id:t.id??t.team?.id,linescores:t.linescores}));
+  return reply({header:{competitions:[{status:match?.status,competitors}]},boxscore:{teams:(d.boxscore?.teams||[]).map(t=>({team:{id:t.team?.id},statistics:(t.statistics||[]).map(x=>({name:x.name,value:x.value??x.displayValue}))}))},rosters:players});
  }
  return new Response(r.body,{headers:{'Content-Type':'application/json','Cache-Control':'no-store'}})}catch{return reply({},503)}}
  const asset=assets[u.pathname==='/'?'index.html':u.pathname.slice(1)];if(!Array.isArray(asset))return new Response(null,{status:404});

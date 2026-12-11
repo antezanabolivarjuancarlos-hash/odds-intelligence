@@ -60,7 +60,20 @@ export async function tennisDay(date,slug,api,extra,db,explorer,finished,progres
   if(featured&&(!['atp','wta'].includes(e.slug)||/challenger|ITF|exhibition/i.test(e.league)))continue;
   const names=e.teams.map(t=>canonical(t.name)).sort().join('|');
   const index=rows.findIndex(old=>old.id===e.id||!/(?:^|\|)(?:tbd|definir por)(?:$|\|)/.test(names)&&old.teams.map(t=>canonical(t.name)).sort().join('|')===names&&Math.abs(Date.parse(e.date)-Date.parse(old.date))<6*3600000);
-  if(index<0)rows.push(e);else if((e.state==='post'&&rows[index].state!=='post')||(e.state==='in'&&rows[index].state==='pre'))rows[index]=e;
+  if(index<0)rows.push(e);
+  else{
+   const old=rows[index];
+   const best=(e.state==='post'&&old.state!=='post')||(e.state==='in'&&old.state==='pre')?e:old;
+   const source=[old,e].find(m=>m.sofaIds||m.source==='Sofascore');
+   if(source){
+    const ids=best.teams.map(t=>{
+     const i=source.teams.findIndex(v=>canonical(t.name)===canonical(v.name));
+     return source.sofaIds?.[i]||source.teams[i]?.id;
+    });
+    if(ids.every(Boolean))best.sofaIds=ids;
+   }
+   rows[index]=best;
+  }
  }
  }
  const results=await Promise.allSettled(tasks.map(async task=>{
@@ -68,6 +81,22 @@ export async function tennisDay(date,slug,api,extra,db,explorer,finished,progres
  }));
  if(results.every(x=>x.status==='rejected'))throw Error();
  return {rows:rows.sort((a,b)=>Number(b.state==='in')-Number(a.state==='in')||a.date.localeCompare(b.date)),missing:[],coverage:'Tenis · '+(results.some(x=>x.status==='rejected')?'Cobertura parcial de las fuentes':'Fuentes consultadas')+' · '+([...new Set(rows.map(e=>e.source||'ESPN'))].join(', ')||'Sin partidos confirmados')+' · Hora de Bolivia'};
+}
+// Only derive game counts when the source contains a complete set-by-set score.
+export function setStats(pairs,won,lost){
+ const stats={setsWon:won,setsLost:lost};
+ if(pairs.length!==won+lost||!pairs.length||pairs.some(pair=>pair.length!==2||!pair.every(v=>Number.isInteger(v)&&v>=0&&v<=7)||pair[0]===pair[1]))return stats;
+ if(pairs.filter(([a,b])=>a>b).length!==won)return stats;
+ const sum=side=>pairs.reduce((total,pair)=>total+pair[side],0);
+ const gamesWon=sum(0),gamesLost=sum(1);
+ return {...stats,gamesWon,gamesLost,games:gamesWon+gamesLost,firstSet:Number(pairs[0][0]>pairs[0][1]),
+  tieBreak:Number(pairs.some(([a,b])=>a+b===13))};
+}
+function seasonStats(row,first){
+ const count=index=>/^\d+$/.test(String(row[index]))?Number(row[index]):undefined;
+ const faced=count(first?12:10),saved=count(first?13:11);
+ const breaks=Number.isFinite(saved)&&faced>=saved?faced-saved:undefined;
+ return {aces:count(first?6:7),doubleFaults:count(first?8:9),breaks};
 }
 async function espnRecent(e,api){
  if(!['atp','wta'].includes(e.slug))return [[],[]];
@@ -77,7 +106,8 @@ async function espnRecent(e,api){
  return e.teams.map(t=>[...new Map(past.map(x=>[x.id,x])).values()].flatMap(g=>{
   const i=g.teams.findIndex(p=>canonical(p.name)===canonical(t.name));if(i<0)return [];
   const [a,b]=[g.teams[i],g.teams[1-i]].map(p=>/^\d+$/.test(String(p.score))?Number(p.score):NaN);
-  return Number.isFinite(a+b)&&a!==b?[{date:g.date,won:a>b,sets:a+b,score:a+'–'+b,rival:g.teams[1-i].name,source:'ESPN'}]:[];
+  const pairs=(g.teams[i].sets||[]).map((v,k)=>[v,g.teams[1-i].sets?.[k]].map(x=>/^\d+$/.test(String(x))?Number(x):NaN));
+  return Number.isFinite(a+b)&&a!==b?[{...setStats(pairs,a,b),date:g.date,won:a>b,sets:a+b,score:a+'–'+b,rival:g.teams[1-i].name,source:'ESPN'}]:[];
  }).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,10));
 }
 
@@ -103,12 +133,17 @@ export function seasonHistory(e,rows){
   return candidates.length===1?candidates[0]:null;
  };
  const cutoff=addDays(day(e.date),-14).replaceAll('-','');
+ const unique=[...new Map(rows.map(r=>[r.slice(0,6).join('|'),r])).values()];
  return e.teams.map(t=>{
   const name=lookup(t.name);if(!name)return [];
-  return rows.filter(r=>r[0]<cutoff&&(r[1]===name||r[2]===name)).sort((a,b)=>b[0].localeCompare(a[0])||Number(b[5])-Number(a[5])).slice(0,10).flatMap(r=>{
+  return unique.filter(r=>r[0]<cutoff&&(r[1]===name||r[2]===name)).sort((a,b)=>b[0].localeCompare(a[0])||Number(b[5])-Number(a[5])).slice(0,10).flatMap(r=>{
    const sets=r[3].match(/\d+-\d+(?:\(\d+\))?/g)||[];if(sets.length<2)return [];
    const week=r[0].replace(/(\d{4})(\d{2})(\d{2})/,'$1-$2-$3');
-   return [{date:week+'T12:00:00Z',week,won:r[1]===name,sets:sets.length,score:r[3]+' (ganador primero)',rival:r[1]===name?r[2]:r[1],source:'TennisMyLife · '+r[4]}];
+   const first=r[1]===name;
+   const pairs=sets.map(v=>v.split('(')[0].split('-').map(Number)).map(pair=>first?pair:pair.reverse());
+   const won=pairs.filter(([a,b])=>a>b).length;
+   if(pairs.some(([a,b])=>a===b)||(won>pairs.length/2)!==first)return [];
+   return [{...setStats(pairs,won,pairs.length-won),...seasonStats(r,first),date:week+'T12:00:00Z',week,won:first,sets:sets.length,score:r[3]+' (ganador primero)',rival:r[1]===name?r[2]:r[1],source:'TennisMyLife · '+r[4]}];
   });
  });
 }
@@ -132,7 +167,8 @@ export async function recentTennis(e,api,results=tennisResults,season=seasonData
    const names=[r.strHomeTeam,r.strAwayTeam],side=names.findIndex(same),scores=[r.intHomeScore,r.intAwayScore];
    if(side<0||names.every(same)||!scores.every(v=>/^[0-3]$/.test(String(v)))||scores[0]===scores[1]||Date.parse(r.strTimestamp)>=Date.parse(e.date))return [];
    const a=Number(scores[side]),b=Number(scores[1-side]);
-   return [{date:r.strTimestamp,won:a>b,sets:a+b,score:a+'–'+b,rival:names[1-side],source:'TennisExplorer'}];
+   if(a===b||Math.max(a,b)<2||!Number.isFinite(Date.parse(r.strTimestamp)))return [];
+   return [{...setStats([],a,b),date:r.strTimestamp,won:a>b,sets:a+b,score:a+'–'+b,rival:names[1-side],source:'TennisExplorer'}];
   });
   const newest=[...group,...candidates];const oldest=newest.reduce((min,v)=>v.date<min?v.date:min,'9999');
   const prior=history[i].filter(v=>addDays(v.week,14)<oldest.slice(0,10));

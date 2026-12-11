@@ -37,7 +37,7 @@ export function unionRows(main,extra){
  for(const e of extra){
   const same=ids.get(e.id)||(pairs.get(pair(e))||[]).find(t=>!t.timePending&&!e.timePending&&Math.abs(Date.parse(t.date)-Date.parse(e.date))<=600000);
   if(same){if(same.slug!==e.slug&&!same.leagueRefs.some(r=>r.slug===e.slug))same.leagueRefs.push({slug:e.slug,name:e.league});
-   if(e.source==='Sofascore'&&e.sport==='soccer')same.sofaEvent=e.event;
+   if(e.source==='Sofascore'&&e.sport==='soccer'){same.sofaEvent=e.event;same.sofaIds=e.teams.map(t=>t.id)}
    if(e.source==='FotMob')same.fotmobEvent=e.event;
    continue;
   }

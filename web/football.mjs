@@ -13,7 +13,11 @@ export function extractGame(raw){
  if(!match?.status?.type?.completed)return null;
  const teams={};
  for(const t of raw.boxscore?.teams||[]){
-  teams[t.team.id]={metrics:lookup(t.statistics),players:[]};
+  const stats=lookup(t.statistics);
+  const period=match.competitors?.find(c=>String(c.id??c.team?.id)===String(t.team.id))?.linescores?.[0];
+  const half=number(period?.value??period?.displayValue);
+  if(Number.isInteger(half)&&half>=0)stats.firstHalfGoals=half;
+  teams[t.team.id]={metrics:stats,players:[]};
  }
  for(const team of raw.rosters||[]){
   const entry=teams[team.team?.id];
@@ -21,7 +25,7 @@ export function extractGame(raw){
   for(const p of team.roster||[]){
    const s=lookup(p.stats);
    if(!(s.appearances>0||p.starter||p.subbedIn===true)||s.totalShots==null)continue;
-   entry.players.push({id:p.athlete?.id,name:p.athlete?.displayName||p.athlete?.fullName,shots:s.totalShots,target:s.shotsOnTarget,starter:p.starter===true});
+   entry.players.push({id:p.athlete?.id,name:p.athlete?.displayName||p.athlete?.fullName,shots:s.totalShots,target:s.shotsOnTarget,goals:s.totalGoals,assists:s.goalAssists,starter:p.starter===true});
   }
  }
  return teams;

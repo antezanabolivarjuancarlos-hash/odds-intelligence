@@ -33,7 +33,7 @@ export async function loadScouting(e,series,n,api,active,element,onTotals){
  for(const [i,games] of histories.entries()){
   const byId=new Map();
   for(const g of games.filter(x=>series[i].slice(0,10).some(y=>y.id===x.id))){
-   for(const p of g.data[e.teams[i].id].players||[]){if(!p.id)continue;if(!byId.has(p.id))byId.set(p.id,{name:p.name,team:e.teams[i].name,logs:[]});byId.get(p.id).logs.push({...p,date:g.date,rival:g.rival})}
+   for(const p of g.data[e.teams[i].id].players||[]){if(!p.id||!p.name)continue;if(!byId.has(p.id))byId.set(p.id,{id:p.id,name:p.name,side:i,team:e.teams[i].name,logs:[]});byId.get(p.id).logs.push({...p,date:g.date,rival:g.rival,home:g.home,neutral:g.neutral,source:"ESPN"})}
   }players.push(...byId.values());
  }
  onTotals?.(addDetails(series,histories),players);
