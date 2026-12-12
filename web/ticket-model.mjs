@@ -122,7 +122,8 @@ export function ticketTotals(results,rawTotal='',expected=0,omit){
  const price=manual||productPrice,available=results.filter(r=>Number.isFinite(r.p)).length;
  const stop=msg=>({price:manual,reason:msg,n,available});
  if(expected&&expected!==n)return stop('La captura indica '+expected+' selecciones y hay '+n+' filas. Verifica el boleto completo antes de calcular el total.');
- if(!n||available<n)return stop('Falta una estimación en '+(n-available)+' selecciones. El resultado de las demás se muestra por separado.');
+ if(!n||available<n)return stop(n===1?'Faltan datos para estimar esta selección. Revisa el detalle de la fila.':
+  'Falta una estimación en '+(n-available)+(n-available===1?' selección.':' selecciones.')+' El resultado de las demás se muestra por separado.');
  if(rawTotal!==''&&!manual)return stop('Corrige la cuota total. Usa un número decimal mayor que 1.');
  if(new Set(results.map(r=>r.key)).size<n)return stop('Hay selecciones repetidas o del mismo partido. Pueden depender entre sí y no se multiplican como independientes.');
  if(manual&&productPrice&&Math.abs(manual-productPrice)>Math.max(.02,productPrice*.015))return stop('La cuota escrita ('+fmt(manual)+') no coincide con el producto ('+fmt(productPrice)+'). Revisa bonos, decimales o selecciones que falten.');

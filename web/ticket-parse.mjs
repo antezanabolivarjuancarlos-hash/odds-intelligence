@@ -1,8 +1,8 @@
 import {cleanName} from './trend-data.mjs';
-import {addDays} from './model.mjs';
+import {strip,vs} from './ticket-layout.mjs';
+export {parseTicket,priceValue,strip} from './ticket-layout.mjs';
 import {findRow} from './chat.mjs';
 
-export const strip=text=>String(text||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 const contains=(all,part)=>part&&(' '+all+' ').includes(' '+part+' ');
 const token=name=>cleanName(name).replace(/\b(cf|fc|afc|sc|club|ac|ud|cd|bk|nba|nfl)\b/g,' ').replace(/\s+/g,' ').trim();
 const extraNames=new Map([
@@ -11,23 +11,6 @@ const extraNames=new Map([
  ['okc thunder','oklahoma city thunder'],['la clippers','los angeles clippers']
 ]);
 export const matchName=e=>e.teams.map(x=>x.name).join(' vs ');
-const vs=/\s+(?:vs?\.?|contra|x|[-–—]|@)\s+(?=[^\d\s])/i;
-const marketWords=/\b(mas|menos|over|under|ambos|btts|gana|ganador|victoria|goles?|corners?|puntos|pts|rebotes|handicap|empate|total|1x2|doble oportunidad|moneyline|primer set|sets|juegos|yardas|remates|ml)\b|[><≥≤]|\d\+/;
-export function priceValue(raw){
- const str=String(raw??'').trim().replace(',','.');
- if(!/^\d{1,7}(?:\.\d{1,4})?$/.test(str))return null;
- const n=Number(str);
- return n>1&&n<1e7?n:null;
-}
-function normalized(s){
- return s.replace(/[‐‑–—]/g,'-').replace(/[^\S\n]+/g,' ').replace(/(\d)\s*([.,])\s*(?=\d)/g,'$1$2')
-  .replace(/(\d)[.,]([0-9])[Oo](?=\s|$)/g,'$1.$20')
-  .replace(/\b(de|over|under)\s*[il|][.,]([05])\b/gi,'$1 1.$2')
-  .replace(/(?:^|\s)[liI|][.,](\d{1,2})\b/g,' 1.$1').replace(/\b(de)(\d)/gi,'$1 $2')
-  .replace(/\b([Oo])[.,]([05])\b/g,'0.$2').replace(/\b(?:vs|v)\.?(?=\s)/gi,'vs')
-  .replace(/\b(?:goles|corners|puntos|juegos|rebotes|sets)\s*[-:]\s*(?=(?:m[aá]s|menos|over|under))/gi,x=>x.replace(/[-:]/,' '))
-  .replace(/[•|·]/g,' ').trim().replace(/\s+/g,' ');
-}
 function names(t){
  const main=token(t.name),short=token(t.short);
  const list=[main,short.length>=3?short:''];
@@ -59,84 +42,6 @@ export function fixturesFor(text,events){
  }).map(x=>x.e);
 }
 export const eventKey=e=>e.sport+'|'+e.teams.map(t=>token(t.name)).sort().join('|')+'|'+String(e.date).slice(0,10);
-const totalRx=/^(?:cuota[s]? (?:total|combinada|acumulada)|total (?:de )?(?:cuotas?|odds)|total odds|odds total|multiplicador|coeficiente total)\b/;
-const skip=/^(?:(?:apuesta|boleto|ticket) (?:combinada?|simple|multiple|sencilla)|combinada|simple|sencilla|multiple|bet slip|selecciones|reutilizar|en vivo|hoy\b|manana\b|(?:bet id|compartir|cobrar|boleto n|retirar|apuesta gratis|importe|id|saldo|dinero|pago|premio|apuesta total|total (?:de (?:la )?apuesta|a pagar|a cobrar|apostado|ganancias?|estimado|invertido)|apostado|apuesta de|posible|ganancia|retorno|cobro|cash out|beneficio|potencial|bono|stake|monto|bs|bob|usd|eur|codigo|fecha|cerrar apuesta|mi cuenta|1xbet|metabet|micasino)\b|\d{1,2}[:/]\d{2}\b)/;
-function extractPrice(s){
- const m=/(?:^|\s|(?=@))(?:(?:cuota|odds|precio|@)\s*[:=]?\s*)?(\d{1,4}[.,]\d{1,3})\s*$/i.exec(s);
- if(!m)return {s};
- const head=s.slice(0,m.index).trim();
- if(head&&!/cuota|odds|precio|@/i.test(m[0])&&!/\d[.,]\d/.test(head)&&(/(?:\b(?:over|under|mas|menos|de|linea|total|handicap)|[<>≥≤])\s*$/i.test(strip(head))||m[1].split(/[.,]/)[1].length===1))return {s};
- return {s:head,price:m[1].replace(',','.')};
-}
-export function parseTicket(raw,baseDate=''){
- const lines=String(raw||'').slice(0,12000).split(/\r?\n/).map(normalized).filter(Boolean);
- let total='',event='',pieces=[],price='',expectTotal=false,expected=0,date='',after=false;
- const legs=[];
- function flush(){
-  if(!pieces.length&&!price)return;
-  const market=pieces.join(' ').trim();
-  legs.push({event,market,price,...(date?{date}:{})});
-  if(after)event='';
-  pieces=[];price='';date='';
- }
- for(let line of lines){
-  let t=strip(line);
-  if(baseDate){
-   const stamp=t.match(/(?:^|\s)([0-3]?\d)[/.]([01]?\d)[/.](20\d\d)(?=$|\s)/);
-   if(stamp){
-    const candidate=stamp[3]+'-'+stamp[2].padStart(2,'0')+'-'+stamp[1].padStart(2,'0');
-    if(Number.isFinite(Date.parse(candidate))&&new Date(candidate).toISOString().startsWith(candidate)){
-     date=candidate;
-     line=line.replace(stamp[0],' ').trim();
-    }
-   }else if(/^(?:hoy|manana)(?:\s|$)/.test(t)){
-    date=t.startsWith('hoy')?baseDate:addDays(baseDate,1);
-    line=line.replace(/^\S+\s*/,'');
-   }
-   line=line.replace(/(?:^|\s)[0-2]?\d:[0-5]\d(?:\s*(?:am|pm))?\b/ig,' ').trim();
-   if(!line)continue;
-   t=strip(line);
-  }
-  const count=t.match(/(\d{1,2})\s*(?:selecciones|apuestas|pronosticos|eventos)/);
-  if(count)expected=Number(count[1]);
-  if(expectTotal&&priceValue(line)){total=line.replace(',','.');expectTotal=false;continue}
-  expectTotal=false;
-  if(totalRx.test(t)){
-   flush();total=t.match(/\d+(?:[.,]\d+)?/)?.[0]?.replace(',','.')||'';expectTotal=!total;continue;
-  }
-  if(skip.test(t)||count||/^(?:[$€]|(?:total|cuota|odds|mercado|resultado final|partido)\s*$)/.test(t))continue;
-  line=line.replace(/^(?:\d+[.)]\s+|[✓✔✗×]+\s*|(?:partido|evento|mercado|selecci[oó]n)\s*:\s*)/i,'');
-  const prefix=line.match(/^(\d+[.,]\d{2,3})\s+(.+)$/);
-  const parsed=prefix&&marketWords.test(strip(prefix[2]))?{price:prefix[1].replace(',','.'),s:prefix[2]}:extractPrice(line);
-  line=parsed.s;
-  const split=line.split(vs),left=strip(split[0]),right=strip(split[1]);
-  const isMarket=marketWords.test(left)||/^(?:ambos marcan|si|no|mas de |menos de |over |under |ganador|doble oportunidad|goles|puntos|handicap|corners|rebotes)/.test(right);
-  if(vs.test(line)&&!isMarket){
-   if(event&&pieces.length)flush();
-   if(!event&&price&&pieces.length)after=true;
-   const sep=line.match(vs),from=line.indexOf(sep[0])+sep[0].length;
-   const match=strip(line.slice(from)).match(/\s+(?=(?:mas |menos |over |under |gana |ambos |btts|empate|total |doble oportunidad|handicap|moneyline|1x2|goles |puntos |corners |[<>]))/);
-   event=match?line.slice(0,from+match.index):line;
-   line=match?line.slice(from+match.index).trim():'';
-   if(price&&pieces.length)flush();
-  }
-  if(line){
-   if(isMarket)line=line.replace(/\s+-\s+/g,' ');
-   if(price&&pieces.length&&marketWords.test(strip(line))&&!/^(?:total|ganador|doble oportunidad|1x2)\b/.test(strip(pieces.join(' '))))flush();
-   pieces.push(line);
-  }
-  if(parsed.price){
-   if(price&&pieces.length)flush();
-   price=parsed.price;
-   if(event&&pieces.length)flush();
-  }
- }
- flush();
- if(!legs.length&&event)legs.push({event,market:'',price:''});
- if(legs.length===1&&!legs[0].price&&total)legs[0].price=total;
- return {legs,total,expected};
-}
-
 function specific(rows,key,side,category){
  const row=rows.find(r=>r.key===key&&r.side===side&&r.category===category);
  if(!row)throw Error('Falta historial de ese mercado. Comprueba la selección o elige otra estadística.');

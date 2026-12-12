@@ -27,3 +27,15 @@ El reconocimiento óptico se ejecuta en el navegador con Tesseract.js 7 y el mod
 El análisis de previa usa un máximo de diez registros por serie. Requiere al menos cinco observaciones por serie y tres en la ventana de cinco. La estimación suaviza cada historial mediante (aciertos + 1) / (registros + 2). El escenario prudente toma la tasa más baja entre series y ventanas, menos cinco puntos porcentuales. El valor esperado porcentual es 100 × (probabilidad estimada × cuota decimal − 1). La estimación es exploratoria. Su calibración futura depende del mercado, de la cobertura y de factores que el historial reciente puede omitir.
 
 En combinadas se presupone independencia entre partidos distintos. Las selecciones del mismo encuentro se evalúan por separado. Si falta cobertura o hay reglas ambiguas de devolución, el análisis explica por qué deja la estimación pendiente. La simulación permite quitar una fila sin modificar el boleto inicial.
+
+## Lectura por zona
+
+El lector realiza dos pasadas locales en español. Reconstruye las filas según la posición de cada palabra en la imagen, contrasta el orden de los rivales y separa cuotas, saldos, importes y posibles ganancias. Cuando las lecturas discrepan en la línea o en la cuota, la fila queda pendiente de confirmación. Una cuota suelta se puede asignar desde una fila sin precio.
+
+- **Ajustar recorte** permite marcar solo una selección y releerla con los píxeles de la captura original. Conserva las demás filas.
+- **Recortar y leer** procesa una zona en lugar del boleto completo. **Leer otra zona** añade una selección.
+- **Ver otra lectura** compara el segundo resultado disponible. **Ubicación del partido** corrige el orden cuando los rivales están encima o debajo del mercado.
+- **¿Se cruzaron dos cuotas?** intercambia los dos precios elegidos. **Deshacer** recupera el estado anterior al último cambio de estructura o lectura.
+- Comprueba las filas marcadas y pulsa **Confirmar fila**. Una selección pendiente no se consulta contra las fuentes ni se utiliza para estimar el valor conjunto.
+
+La lectura automática puede fallar con imágenes borrosas o con abreviaturas desconocidas. Recorta el área de interés y confirma las cifras antes de analizar.

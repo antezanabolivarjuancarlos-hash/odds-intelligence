@@ -1,7 +1,9 @@
 import {day} from './model.mjs';
 import {escapeText as esc,evaluateTrend} from './trend-data.mjs';
 import {describe,ticketTotals,pc,fmt,signed,extraComparison} from './ticket-model.mjs';
-import {matchName,parseTicket,priceValue} from './ticket-parse.mjs';
+import {matchName,priceValue} from './ticket-parse.mjs';
+import {inspectTicket,chooseScan} from './ticket-layout.mjs';
+import {mountRegion,originStrip} from './ticket-region.mjs';
 
 const icon=(paths,cls='')=>'<svg class="'+cls+'" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+paths+'</svg>';
 const scan=icon('<path d="M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3M2 12h20M8 8h8M8 16h5"/>');
@@ -14,18 +16,19 @@ const field=(name,value,placeholder,extra='')=>'<input data-key="'+name+'" value
 const label=(txt,input,cl='')=>'<label class="'+cl+'">'+txt+input+'</label>';
 const maxLegs=16;
 const layout='<div class="bt-head"><div><small>'+scan+' MI BOLETO</small><h2>Sube una imagen de tu combinada o apuesta simple</h2>'+
- '<p>Lee las cuotas de la captura y compara cada selección con el historial del partido.</p></div>'+button('clear','Borrar todo','bt-reset')+'</div>'+
+ '<p>El lector comprueba la imagen dos veces y separa cada partido con su mercado y cuota.</p></div>'+button('clear','Borrar todo','bt-reset')+'</div>'+
  '<dialog data-area="viewer" aria-label="Captura completa"><div>'+button('close','Cerrar')+'</div><img alt="Captura completa del boleto"></dialog>'+
  '<div class="bt-drop" data-area="drop"><button data-do="zoom" type="button" hidden class="bt-zoom"><img alt="Vista previa del boleto" data-area="thumb"><span>Ampliar</span></button><div class="bt-illus">'+scan+'</div>'+
  '<div class="bt-copy"><b>Arrastra tu captura o elígela de la galería</b><p>También puedes pegar una imagen aquí. Hasta 15 MB.</p></div>'+
  '<input type="file" data-area="file" hidden accept="image/*">'+button('file',upload+' Subir imagen','bt-primary')+'</div>'+
  '<div class="bt-alt">'+button('paste','Pegar o corregir texto')+button('manual','+ Cargar selección')+'<span>'+lock+' La captura se procesa en tu dispositivo.</span></div>'+
+ '<div data-area="scan-tools" class="bt-scan-tools" hidden>'+button('crop','Recortar y leer')+button('append-area','+ Leer otra zona')+button('other','Ver otra lectura')+button('undo','↶ Deshacer')+'</div>'+
  '<div data-area="raw" hidden><label>Texto del boleto<textarea maxlength="12000" rows="5" spellcheck="false" autocomplete="off" placeholder="Barcelona vs Valencia&#10;Más de 2,5 goles 1,82&#10;Cuota total 1,82"></textarea></label>'+
  '<div class="bt-flex">'+button('parse','Leer el texto','bt-primary')+'<button type="button" hidden data-do="retain">Usar filas actuales</button><span>Escribe cada partido, mercado y cuota en ese orden. Al leer se reemplazan las filas.</span></div></div>'+
  '<div data-area="statusbar"><progress hidden max="100" aria-label="Progreso del lector"></progress><p role="status" aria-live="polite"></p>'+button('cancel','Cancelar','bt-cancel')+'</div>'+
  '<section data-area="editor" hidden><div class="bt-section"><h3>Revisa tu boleto</h3><b data-area="count"></b></div>'+
  '<p>Confirma equipos, fecha en Bolivia, línea y cuota decimal. En «1X2», 1 identifica al primer equipo escrito y 2 al segundo. Verifica el orden.</p>'+
- '<datalist id="bt-events"></datalist><div data-area="legs"></div><div class="bt-flex bt-footer">'+button('manual','+ Añadir selección')+
+ '<div data-area="scan-summary" class="bt-scaninfo" hidden></div><details data-area="swap" class="bt-swap" hidden><summary>¿Se cruzaron dos cuotas?</summary><p>Elige las dos filas. Solo cambiarán sus cuotas.</p><div class="bt-flex"><label>Primera fila<select data-swap="a"></select></label><label>Segunda fila<select data-swap="b"></select></label>'+button('swap','Intercambiar cuotas')+'</div></details><datalist id="bt-events"></datalist><div data-area="legs"></div><div class="bt-flex bt-footer">'+button('manual','+ Añadir selección')+
  '<label>Cuota total <input inputmode="decimal" autocomplete="off" data-area="total" maxlength="12" placeholder="Automática"></label>'+button('analyse','Analizar boleto →','bt-primary')+'</div>'+
  '<div data-area="alert"></div></section><div data-area="report" tabindex="-1"></div>'+
  '<details class="bt-method"><summary>¿Cómo se calcula el valor?</summary><p>Se usan hasta diez partidos anteriores por serie y se añade un acierto y un fallo para moderar muestras pequeñas. Cuando existe una serie comparable del rival, ambas pesan igual. El escenario prudente toma la frecuencia ajustada más baja entre las series y sus últimos cinco partidos, y le resta cinco puntos porcentuales.</p>'+
@@ -33,14 +36,20 @@ const layout='<div class="bt-head"><div><small>'+scan+' MI BOLETO</small><h2>Sub
  '<p>Solo se multiplican probabilidades de partidos diferentes bajo el supuesto de independencia. Las estimaciones se basan en antecedentes, sin ajuste completo por lesiones, formaciones o contexto en vivo. No se incluyen comisiones, impuestos o bonos. Las cuotas de la captura pueden quedar desactualizadas.</p></details>'+
  '<p class="bt-note">+18 · Análisis estadístico orientativo. Ninguna selección garantiza resultados.</p>';
 
-function rowView(leg,i){
+const needsCheck=leg=>leg.issues?.length&&!leg.verified;
+function rowView(leg,i,ratio,loose){
+ const pending=needsCheck(leg);
+ const verdict=leg.fromScan?'<span class="bt-readtag">'+(pending?'Por revisar':leg.verified?'Confirmada':'Leída')+'</span>':'';
+ const strip=leg.fromScan&&ratio?originStrip(leg.box,ratio)||button('region-row','Releer esta fila'):'';
+ const concern=leg.issues?.length?'<div class="bt-concern"><p>'+esc(leg.issues.join(' '))+'</p>'+button('verify',pending?'Confirmar fila':'Volver a revisar')+'</div>':'';
+ const offer=!leg.price&&loose.length?'<div class="bt-loose"><b>Asignar una cuota suelta</b>'+loose.map((v,k)=>'<button type="button" data-do="assign" data-n="'+k+'">'+esc(v)+'</button>').join('')+'</div>':'';
  const choice='<select data-key="sport">'+sports.map(([k,v])=>'<option value="'+k+'"'+(k===leg.sport?' selected':'')+'>'+v+'</option>').join('')+'</select>';
- return '<div class="bt-row" data-i="'+i+'"><div class="bt-rowtop"><b>'+step(i+1)+'</b>'+button('open','Usar partido abierto')+button('delete','Quitar')+'</div><div class="bt-fields">'+
+ return '<div class="bt-row'+(pending?' bt-check':'')+'" data-i="'+i+'"><div class="bt-rowtop"><b>'+step(i+1)+'</b>'+verdict+button('open','Usar partido abierto')+button('delete','Quitar')+'</div>'+strip+'<div class="bt-fields">'+
   label('Deporte',choice)+label('Fecha',field('date',leg.date,'','type="date" required'))+
   label('Partido',field('event',leg.event,'Equipo A vs Equipo B','list="bt-events" maxlength="180" autocomplete="off"'),'bt-wide')+
   label('Selección',field('market',leg.market,'Más de 2,5 goles','maxlength="240" autocomplete="off"'),'bt-wide')+
   label('Cuota',field('price',leg.price,'1,80','inputmode="decimal" maxlength="12" autocomplete="off"'),'bt-odds')+
-  '</div></div>';
+  '</div>'+offer+concern+'</div>';
 }
 const metric=(label,value,kind='')=>'<div class="'+kind+'"><span>'+label+'</span><b>'+value+'</b></div>';
 function overall(results,total,expected,extra,omit){
@@ -88,6 +97,9 @@ export function attachTicket(node,getBoard,lookup){
  const file=area('file'),img=area('thumb'),raw=node.querySelector('textarea'),rows=area('legs'),total=area('total'),report=area('report'),bar=node.querySelector('progress'),message=node.querySelector('[role=status]');
  const cancelBtn=node.querySelector('[data-do="cancel"]'),jump=document.querySelector('a[href="#boleto"]');
  let legs=[],expected=0,session,reader=false,url,comparison;
+ let sourceFile,passes=[],choice=null,loose=[],notes=[],prior=null;
+ const editor=mountRegion(node,(region,target)=>read(sourceFile,region,target));
+ const actionBtn=name=>node.querySelector('[data-do="'+name+'"]');
  const zoom=node.querySelector('.bt-zoom'),viewer=area('viewer');
  function note(text,progress){
   bar.hidden=progress==null;bar.value=progress||0;
@@ -95,7 +107,7 @@ export function attachTicket(node,getBoard,lookup){
  }
  function busy(value){
   reader=value;
-  node.querySelectorAll('[data-do="analyse"],[data-do="parse"],[data-do="manual"],[data-do="file"],[data-do="open"],[data-do="delete"],[data-key],textarea').forEach(x=>{x.disabled=value});
+  node.querySelectorAll('[data-do]:not([data-do="clear"],[data-do="cancel"],[data-do="close"],[data-do="zoom"]),[data-key],[data-where],textarea').forEach(x=>{x.disabled=value});
   total.disabled=value;cancelBtn.hidden=!value;
  }
  function stop(){
@@ -110,6 +122,15 @@ export function attachTicket(node,getBoard,lookup){
   const {events}=getBoard();
   node.querySelector('datalist').innerHTML=events.slice(0,1500).map(e=>'<option value="'+esc(matchName(e))+'"></option>').join('');
  }
+ function swapMenu(){
+  const box=area('swap');box.hidden=legs.length<2;
+  const [first,second]=box.querySelectorAll('select');
+  for(const [k,s] of [first,second].entries()){
+   const prev=s.value;
+   s.innerHTML=legs.map((l,i)=>'<option value="'+i+'">'+step(i+1)+' · '+esc(l.price||'Sin cuota')+' · '+esc(l.event||l.market||'Sin partido')+'</option>').join('');
+   s.value=prev!==''&&legs[Number(prev)]?prev:String(k);
+  }
+ }
  function warnings(){
   const count=legs.length;
   const mismatch=expected&&expected!==count;
@@ -120,65 +141,123 @@ export function attachTicket(node,getBoard,lookup){
    rawProduct&&listed&&Math.abs(listed-rawProduct)>Math.max(.02,rawProduct*.015)?'El producto de las cuotas ('+fmt(rawProduct)+') difiere de la cuota total. Revisa los decimales.':'';
   area('alert').innerHTML=alert?'<p class="bt-warn">'+alert+'</p>'+(mismatch?button('confirm','Confirmo que el boleto tiene '+count+' selecciones'):''):'';
  }
+ function backup(){
+  prior=structuredClone({legs,expected,total:total.value,raw:raw.value,choice,loose,notes,passes});
+ }
+ function restore(){
+  if(!prior)return;
+  ({legs,expected,choice,loose,notes,passes}=prior);total.value=prior.total;raw.value=prior.raw;
+  prior=null;raw.dataset.edited='';actionBtn('retain').hidden=true;emptyReview();render();note('Recuperé la lectura anterior.');
+ }
  function render(){
   area('editor').hidden=!legs.length;
-  node.querySelector('.bt-reset').hidden=!(legs.length||url||!area('raw').hidden);
+  node.querySelector('.bt-reset').hidden=!(legs.length||url||prior||!area('raw').hidden);
   area('count').textContent=legs.length===1?'Simple':'Combinada · '+legs.length;
   jump.innerHTML=scan+' Mi boleto'+(legs.length?' ('+legs.length+')':'');
-  rows.innerHTML=legs.map(rowView).join('');
-  entries();warnings();
+  area('scan-tools').hidden=!url&&!prior;
+  actionBtn('crop').hidden=!url;
+  actionBtn('append-area').hidden=!url||!legs.length;
+  actionBtn('other').hidden=!passes.length||passes.length<2||!choice;
+  actionBtn('undo').hidden=!prior;
+  const summary=area('scan-summary'),pending=legs.filter(needsCheck).length;
+  summary.hidden=!choice&&!notes.length&&!pending;
+  summary.innerHTML=(choice?'<div class="bt-section"><b>'+(pending?pending+' por revisar':'Lectura completada')+'</b><label>Ubicación del partido<select data-where aria-label="Ubicación del partido">'+
+     [['auto','Automática'],['top','Encima del mercado'],['bottom','Debajo del mercado']].map(([v,label])=>'<option value="'+v+'" '+(choice.order===v?'selected':'')+'>'+label+'</option>').join('')+'</select></label></div>':'')+
+   notes.map(text=>'<p>'+esc(text)+'</p>').join('')+(pending?'<p>Compara las filas marcadas con la imagen. Se omiten del cálculo hasta que las confirmes.</p>':'');
+  const ratio=url&&img.naturalHeight?img.naturalWidth/img.naturalHeight:0;
+  rows.innerHTML=legs.map((leg,i)=>rowView(leg,i,ratio,loose)).join('');
+  if(url)for(const image of rows.querySelectorAll('.bt-snippet img'))image.src=url;
+  entries();warnings();swapMenu();
  }
  function reset(){
-  stop();legs=[];expected=0;raw.value='';raw.dataset.edited='';node.querySelector('[data-do="retain"]').hidden=true;file.value='';total.value='';area('raw').hidden=true;
+  stop();area('swap').open=false;sourceFile=null;passes=[];choice=null;loose=[];notes=[];prior=null;editor.reset();legs=[];expected=0;raw.value='';raw.dataset.edited='';node.querySelector('[data-do="retain"]').hidden=true;file.value='';total.value='';area('raw').hidden=true;
   if(url)URL.revokeObjectURL(url);
   url=null;img.removeAttribute('src');zoom.hidden=true;viewer.querySelector('img').removeAttribute('src');if(viewer.open)viewer.close();
   emptyReview();render();
  }
- function parse(confidence){
-  const parsed=parseTicket(raw.value,defaultDate());
-  if(!raw.value.trim()&&legs.length){note('Pega el texto antes de reemplazar las filas.');return}
-  expected=parsed.expected;
-  if(parsed.legs.length>maxLegs){
-   note('Se detectaron más de '+maxLegs+' filas. Revisa el texto o separa el boleto en grupos más pequeños.');
-   area('raw').hidden=false;return;
+ function applyReading(parsed,target=-1,scanChoice=null,sourcePasses=[]){
+  const isRow=target!==-1;
+  if(!parsed?.legs.length||parsed.legs.length>maxLegs||isRow&&parsed.legs.length!==1){
+   if(!isRow&&!legs.length&&parsed?.source)raw.value=parsed.source.text;
+   if(!isRow)area('raw').hidden=false;
+   note(isRow?'Marca un solo partido con su mercado y su cuota. Conservé las filas anteriores.':
+    !parsed?.legs.length?'No pude separar los partidos. Prueba con «Recortar y leer» o pega el texto.':'Detecté más de '+maxLegs+' filas. Recorta un grupo más pequeño.');
+   return;
   }
-  raw.dataset.edited='';node.querySelector('[data-do="retain"]').hidden=true;
-  legs=parsed.legs.map(x=>({...x,market:x.market.slice(0,240),event:x.event.slice(0,180),date:x.date||defaultDate(),sport:''}));
-  total.value=parsed.total;report.replaceChildren();render();
-  const low=Number.isFinite(confidence)&&confidence<75;
-  note(!legs.length?'No pude separar las selecciones. Revisa el texto o añade una fila.':
-     (low?'Lectura poco clara. ':'')+'Encontré '+legs.length+(legs.length===1?' selección.':' selecciones.')+' Comprueba los campos antes de analizar.');
-  if(!legs.length||low)area('raw').hidden=false;
+  if(target===-2&&legs.length>=maxLegs){note('El boleto ya tiene '+maxLegs+' selecciones.');return}
+  if(isRow&&(!parsed.legs[0].event||!parsed.legs[0].market)){
+   note('El recorte debe incluir los dos rivales y la selección. Conservé el boleto.');return;
+  }
+  if(legs.length)backup();
+  emptyReview();
+  const fresh=parsed.legs.map(x=>({...x,market:x.market.slice(0,240),event:x.event.slice(0,180),
+   date:x.date||defaultDate(),sport:'',fromScan:!!scanChoice,verified:false}));
+  if(isRow){
+   const l=fresh[0];
+   if(target===-2)legs.push(l);
+   else{
+    if(!parsed.legs[0].date)l.date=legs[target].date;
+    l.sport=legs[target].sport;legs[target]=l;
+   }
+   choice=null;passes=[];loose=[...loose,...parsed.unassigned];
+   notes=loose.length?['Quedan cuotas sin asignar. Elige una en la fila correspondiente.']:[];
+   raw.value=legs.map(l=>l.event+'\n'+l.market+(l.price?' @ '+l.price:'')).join('\n\n')+(total.value?'\nCuota total '+total.value:'');
+  }else{
+   choice=scanChoice;passes=sourcePasses;
+   expected=parsed.expected;legs=fresh;loose=parsed.unassigned;notes=parsed.notes;
+   total.value=parsed.total;
+   if(parsed.source)raw.value=parsed.source.text;
+  }
+  raw.dataset.edited='';actionBtn('retain').hidden=true;
+  render();
+  const pending=legs.filter(needsCheck).length;
+  note((isRow?'Se leyó la zona elegida. ':'')+'Encontré '+legs.length+(legs.length===1?' selección.':' selecciones.')+
+   (pending?' Hay '+pending+' por revisar.':' Comprueba los campos antes de analizar.'));
+  if(isRow)rows.children[target===-2?legs.length-1:target]?.scrollIntoView({block:'center'});
  }
- async function read(file){
-  if(!file||reader)return;
-  if(!/^image\/(png|jpe?g|webp|bmp|avif|heic|heif)$/i.test(file.type)||file.size>15*1024*1024){note('Selecciona una imagen PNG, JPG o WebP de hasta 15 MB.');return}
-  reset();
+ function parse(){
+  if(!raw.value.trim()){note('Pega el texto antes de reemplazar las filas.');return}
+  applyReading(inspectTicket(raw.value,defaultDate(),'auto',getBoard().events));
+ }
+ function pickReading(list,order='auto',index=-1,target=-1){
+  const proposal=chooseScan(index<0?list:[list[index]],defaultDate(),order,getBoard().events);
+  if(index>=0&&proposal)for(const leg of proposal.legs)leg.issues.push('Comprueba los datos de esta lectura alternativa.');
+  applyReading(proposal,target,{order,index:list.indexOf(proposal?.source)},list);
+ }
+ async function read(input,region,target=-1){
+  if(!input||reader)return;
+  if(!/^image\/(png|jpe?g|webp|bmp|avif|heic|heif)$/i.test(input.type)||input.size>15*1024*1024){note('Selecciona una imagen PNG, JPG o WebP de hasta 15 MB.');return}
+  if(!region){
+   reset();sourceFile=input;
+   url=URL.createObjectURL(input);img.src=url;zoom.hidden=false;
+   render();
+  }
   const task=session=new AbortController();
-  url=URL.createObjectURL(file);img.src=url;zoom.hidden=false;
-  node.querySelector('.bt-reset').hidden=false;
   busy(true);note('Iniciando el lector…',2);
   try{
    const {scanTicket}=await import('./ticket-reader.mjs');
-   const data=await scanTicket(file,task.signal,(msg,p)=>{if(task===session)note(msg,p)});
+   const list=await scanTicket(input,task.signal,(msg,p)=>{if(task===session)note(msg,p)},region);
    if(task!==session)return;
-   raw.value=data.text;
-   parse(data.confidence);
+   pickReading(list,'auto',-1,target);
   }catch(err){
    if(task!==session)return;
-   area('raw').hidden=false;
-   note((err.message?.startsWith('No ')||err.message?.startsWith('Recorta')?err.message:'No pude leer la captura.')+' Puedes pegar el texto o añadir una selección.');
+   if(!legs.length)area('raw').hidden=false;
+   note((err.message?.startsWith('No ')||err.message?.startsWith('Recorta')?err.message:'No pude leer la captura.')+(legs.length?' Conservé el boleto anterior.':' Puedes pegar el texto o añadir una selección.'));
   }finally{if(task===session){session=null;busy(false)}}
  }
  async function analyse(){
   if(!legs.length||reader)return;
   if(raw.dataset.edited==='true'){node.querySelector('[data-do="retain"]').hidden=false;note('Cambiaste el texto de la captura. Pulsa «Leer el texto» para actualizar las filas o «Usar filas actuales» para conservarlas.');area('raw').hidden=false;raw.focus();return}
+  if(legs.every(needsCheck)){
+   note('Confirma las filas marcadas después de revisar los datos de la captura.');
+   const first=node.querySelector('[data-do="verify"]');first?.focus();return;
+  }
   if(legs.some(l=>!l.date)){note('Completa la fecha de cada partido.');return}
   const task=session=new AbortController();
   const active=()=>task===session;
   busy(true);report.replaceChildren();
   try{
-   const results=await lookup(legs.map(l=>({...l})),(text,p)=>{if(active())note(text,p)},active);
+   const results=await lookup(legs.map(l=>({...l,pending:!!needsCheck(l)})),(text,p)=>{if(active())note(text,p)},active);
    if(!active())return;
    const extra=extraComparison(results,getBoard().selected);
    comparison={results,extra};
@@ -193,7 +272,8 @@ export function attachTicket(node,getBoard,lookup){
  function add(leg){
   if(reader)return;
   if(legs.length>=maxLegs){note('Se admiten hasta '+maxLegs+' selecciones por boleto.');return}
-  emptyReview();total.value='';legs.push(leg);render();
+  if(legs.length)backup();
+  emptyReview();choice=null;passes=[];total.value='';legs.push(leg);render();
   node.scrollIntoView({block:'start'});openRow(legs.length-1);
  }
  file.onchange=()=>read(file.files?.[0]);
@@ -202,8 +282,14 @@ export function attachTicket(node,getBoard,lookup){
   if(name){
    const leg=legs[Number(ev.target.closest('[data-i]').dataset.i)];
    leg[name]=ev.target.value;
+   if(leg.issues?.length&&leg.verified){
+    leg.verified=false;
+    const row=ev.target.closest('[data-i]');row.classList.add('bt-check');
+    row.querySelector('[data-do="verify"]').textContent='Confirmar fila';
+    if(row.querySelector('.bt-readtag'))row.querySelector('.bt-readtag').textContent='Por revisar';
+   }
    if(name!=='price')delete leg.link;
-   emptyReview();warnings();
+   emptyReview();warnings();swapMenu();
   }else if(ev.target===total){emptyReview();warnings()}
   else if(ev.target===raw){raw.dataset.edited=raw.value.trim()?'true':'';node.querySelector('[data-do="retain"]').hidden=!legs.length||!raw.dataset.edited;emptyReview();note('Pulsa «Leer el texto» para actualizar las filas.')}
  });
@@ -213,6 +299,39 @@ export function attachTicket(node,getBoard,lookup){
   const action=btn.dataset.do,i=Number(btn.closest('[data-i]')?.dataset.i);
   if(btn.dataset.edit!=null)return openRow(Number(btn.dataset.edit));
   if(action==='file'){file.value='';file.click()}
+  if(action==='undo')return restore();
+  if(action==='swap'){
+   const [a,b]=[...area('swap').querySelectorAll('select')].map(s=>Number(s.value));
+   if(a===b||legs[a].price===legs[b].price){note('Elige dos filas con cuotas diferentes.');return}
+   backup();emptyReview();
+   [legs[a].price,legs[b].price]=[legs[b].price,legs[a].price];
+   for(const idx of [a,b]){
+    const l=legs[idx];
+    l.verified=false;
+    l.issues=(l.issues||[]).filter(x=>!x.includes('Falta una cuota'));
+    if(!l.price)l.issues.push('Falta una cuota clara. Puedes revisar la estadística sin precio.');
+   }
+   render();note('Intercambié las cuotas de las filas '+step(a+1)+' y '+step(b+1)+'. Comprueba ambos precios.');return;
+  }
+  if(action==='crop')return editor.open(url,-1);
+  if(action==='append-area')return editor.open(url,-2);
+  if(action==='region-row')return editor.open(url,i,legs[i].box);
+  if(action==='other')return pickReading(passes,choice.order,choice.index===0?1:0);
+  if(action==='verify'){
+   const leg=legs[i];
+   if(!leg.verified&&(!leg.market.trim()||!leg.event.trim()||leg.price&&!priceValue(leg.price))){
+    note('Completa el partido y el mercado. La cuota puede quedar en blanco.');
+    rows.children[i].querySelector('[data-key="'+(!leg.event.trim()?'event':!leg.market.trim()?'market':'price')+'"]')?.focus();return;
+   }
+   leg.verified=!leg.verified;emptyReview();render();rows.children[i]?.querySelector('[data-do="verify"]')?.focus({preventScroll:true});
+   return;
+  }
+  if(action==='assign'){
+   backup();legs[i].price=loose.splice(Number(btn.dataset.n),1)[0];legs[i].verified=false;
+   legs[i].issues=['Verifica que esta cuota pertenezca al mercado de la fila.'];
+   if(!loose.length)notes=notes.filter(n=>!n.includes('cuotas'));
+   emptyReview();render();return;
+  }
   if(action==='clear')reset();
   if(action==='zoom'&&url){viewer.querySelector('img').src=url;viewer.showModal()}
   if(action==='close')viewer.close();
@@ -224,11 +343,11 @@ export function attachTicket(node,getBoard,lookup){
   if(action==='open'){
    const e=getBoard().selected;
    if(!e){note('Abre un partido en la cartelera o escribe los dos rivales.');return}
-   emptyReview();delete legs[i].link;
+   backup();emptyReview();delete legs[i].link;legs[i].verified=false;
    Object.assign(legs[i],{event:matchName(e),date:day(e.date),sport:e.sport});
    render();openRow(i);
   }
-  if(action==='delete'){legs.splice(i,1);emptyReview();total.value='';render()}
+  if(action==='delete'){backup();legs.splice(i,1);emptyReview();choice=null;passes=[];total.value='';render()}
   if(action==='confirm'){expected=legs.length;emptyReview();warnings()}
   if(action==='analyse')analyse();
   if(action==='editall')area('editor').scrollIntoView({block:'start'});
@@ -238,6 +357,9 @@ export function attachTicket(node,getBoard,lookup){
    try{await navigator.clipboard.writeText('Analista J.C. · Mi boleto\n'+text+'\nEstimaciones históricas sin garantía de resultados.');status.textContent='Análisis copiado.'}
    catch{status.textContent='Selecciona el informe para copiarlo.'}
   }
+ });
+ node.addEventListener('change',ev=>{
+  if(ev.target.matches('[data-where]')&&passes.length)pickReading(passes,ev.target.value);
  });
  report.addEventListener('change',ev=>{
   if(!ev.target.matches('[data-omit]')||!comparison)return;

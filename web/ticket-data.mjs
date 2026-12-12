@@ -60,6 +60,7 @@ export function ticketLookup(deps){
   async function find(leg,i){
    const date=leg.date||currentDate;
    const reject=message=>{answers[i]=assessLeg({...leg,error:message},null)};
+   if(leg.pending)return reject('Lectura pendiente de confirmar. Revisa la fila y compárala con el recorte antes de valorarla.');
    if(!leg.event.trim())return reject('Falta el encuentro. Escribe ambos rivales o usa «Partido abierto» para completar la fila.');
    if(!leg.market.trim())return reject('Falta la selección. Copia el mercado y su línea desde la captura.');
    const pool=events.filter(e=>day(e.date)===date&&(!leg.sport||e.sport===leg.sport));
