@@ -1,4 +1,6 @@
 import {extraHistory,moreSoccerStats} from './past-games.mjs';
+import {ticketLookup,tennisSeries} from './ticket-data.mjs';
+import {attachTicket} from './ticket-view.mjs';
 import {attachChat} from './chat.mjs';
 import {matchMarkets} from './desk-analysis.mjs';
 import {feedName,matchRow} from './pricefiles.mjs';
@@ -6,7 +8,7 @@ import {board} from './booklines.mjs';
 import {backup,remember} from './boardbackup.mjs';
 import {teamBoard,readFeed} from './multisport.mjs';
 import {pulseController} from './pulse.mjs';
-import {tennisDay,recentTennis,tennisResults} from './tennis.mjs';
+import {tennisDay,tennisResults} from './tennis.mjs';
 import {worldwide,boardRange,timeBand} from './globalboard.mjs';
 import {deskController} from './desks.mjs';
 import {attachQuery,parseMarket} from './query.mjs';
@@ -205,6 +207,8 @@ function renderLab(e,series){e.refreshQuery?.(series);periodRows=series;let v=se
  }
  if(e.sport==='soccer'&&!e.external)loadScouting(e,series,span,api,()=>run===scoutRun&&gen===detailRequest,$('scouting'),(enriched,players)=>{updateStrong(enriched,players);detailed=enriched;e.refreshQuery?.(enriched);const f=$('local-stats-line');if(f&&f.querySelector('[data-q]').value)f.oninput();$('total-markets').innerHTML=marketView(e,enriched,span)});
 }
+const ticketBoard=()=>({events,selected,fresh,captured,currentDate:$('date').value});
+const addToTicket=attachTicket($('boleto'),ticketBoard,ticketLookup({api,fixtures,histories,board:ticketBoard}));
 async function choose(e,book=''){e={...e};e.captureTime=captured;selected=e;brief=null;let gen=++detailRequest;pick=null;render();
  if(e.state==='pre'&&Date.parse(e.date)>Date.now()){$('detail').textContent='Consultando líneas de las casas para este partido…';const key=e.sport==='soccer'&&feedName(e);
   const [priced,archive]=await Promise.all([houseBoard({...e,offers:fresh&&Date.now()-Date.parse(captured)<120000?(e.boardOffers||e.offers):[]}),key?file(key).catch(()=>null):null]);
@@ -226,6 +230,7 @@ async function choose(e,book=''){e={...e};e.captureTime=captured;selected=e;brie
  const trends=document.createElement('section'),chat=document.createElement('section');
  e.trendRows=undefined;e.trendSelection=null;e.analysisSeries=undefined;e.analysisPlayers=[];
  $('detail').querySelector('.hero').after(trends,chat);
+ e.addTicket=(row,choice)=>addToTicket(e,row,choice);
  e.updateTrends=attachTrends(trends,e);
  attachChat(chat,e);
  if(e.sport==='tennis'){
@@ -240,14 +245,7 @@ async function choose(e,book=''){e={...e};e.captureTime=captured;selected=e;brie
   const breakdown=sets[0].length&&sets[0].length===sets[1].length?'<p>'+sets[0].map((v,i)=>'Set '+(i+1)+' · '+esc(v)+'–'+esc(sets[1][i])).join(' | ')+'</p>':'';
   const head='<p>'+esc(e.league)+' · '+esc(state(e))+' · '+esc(e.source||'ESPN')+'</p>'+score+breakdown;
   node.innerHTML=head+'<p>Consultando los últimos partidos de cada tenista…</p>';
-  const [primary,extra]=await Promise.all([recentTennis(e,api).catch(()=>[[],[]]),extraHistory(e)]);
-  const history=primary.map((group,i)=>{
-   if(!extra[i].length)return group;
-   const from=extra[i].at(-1).date;
-   const older=group.filter(g=>g.week?addDays(g.week,14)<from.slice(0,10):day(g.date)<day(from));
-   const newer=group.filter(g=>!g.week&&day(g.date)>day(extra[i][0].date));
-   return [...newer,...extra[i],...older].slice(0,10);
-  });
+  const history=await tennisSeries(e,api);
   if(gen!==detailRequest)return;
   e.tennisHistory=history;e.updateTrends(history);node.innerHTML=head+'<h3>Resultados anteriores</h3>'+history.map((g,i)=>'<h4>'+esc(e.teams[i].name)+'</h4>'+(g.length?'<p>'+g.filter(x=>x.won).length+' victorias en '+g.length+' partidos. Media de '+(g.reduce((n,x)=>n+x.sets,0)/g.length).toFixed(1)+' sets.</p>'+g.slice(0,5).map(x=>'<p>'+esc(x.week?'Semana del '+x.week:day(x.date))+' · '+esc(x.rival)+' · '+(x.won?'Victoria':'Derrota')+' '+esc(x.score)+' · '+esc(x.source)+'</p>').join(''):'<p>Sin resultados anteriores identificados para este tenista en las fuentes consultadas.</p>')).join('');
 

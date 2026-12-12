@@ -17,3 +17,13 @@ Con Node.js 22 o posterior, ejecuta `node test.mjs` y después `node build.mjs`.
 Las líneas regionales de Odds-API.io requieren configurar ODDS_API_IO_KEY como secreto del servidor. Las cuotas se muestran con el nombre de la casa cuando el proveedor ofrece el mercado del partido.
 
 El acceso alojado utiliza la identidad de ChatGPT proporcionada por Sites y el bucket R2 BUCKET. Cada cliente activa una sola prueba de 48 horas. La fecha de creación del objeto de R2 determina el vencimiento. Mi acceso muestra una referencia de cuenta. Para habilitar clientes verificados por el titular, configurar JC_PAID_ACCOUNT_REFS en el servidor con las referencias separadas por comas. El alojamiento independiente requiere una pasarela autenticada que elimine cabeceras de identidad del visitante y establezca la identidad verificada. La app no procesa pagos.
+
+## Mi boleto
+
+El botón **Mi boleto** abre el lector al final de la aplicación. Admite una captura de hasta 15 MB, texto pegado o filas editables, con hasta 16 selecciones por revisión. El botón **+ Mi boleto** de una tendencia copia su línea y, si existe, la cuota reciente. Revisa los campos y la fecha de cada encuentro en Bolivia antes de pulsar **Analizar boleto**.
+
+El reconocimiento óptico se ejecuta en el navegador con Tesseract.js 7 y el modelo en español. El servidor entrega los componentes desde una lista fija de recursos de jsDelivr y unpkg. El lector no envía la imagen ni el texto al servidor. Las consultas deportivas usan los partidos de la cartelera. Las capturas y las filas quedan en memoria hasta borrarlas o cerrar la página.
+
+El análisis de previa usa un máximo de diez registros por serie. Requiere al menos cinco observaciones por serie y tres en la ventana de cinco. La estimación suaviza cada historial mediante (aciertos + 1) / (registros + 2). El escenario prudente toma la tasa más baja entre series y ventanas, menos cinco puntos porcentuales. El valor esperado porcentual es 100 × (probabilidad estimada × cuota decimal − 1). La estimación es exploratoria. Su calibración futura depende del mercado, de la cobertura y de factores que el historial reciente puede omitir.
+
+En combinadas se presupone independencia entre partidos distintos. Las selecciones del mismo encuentro se evalúan por separado. Si falta cobertura o hay reglas ambiguas de devolución, el análisis explica por qué deja la estimación pendiente. La simulación permite quitar una fila sin modificar el boleto inicial.

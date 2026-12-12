@@ -405,6 +405,9 @@ import {sportsEvents,unionRows} from './web/globalboard.mjs';
  assert.equal((await (await call('/api/access','a')).json()).state,'new');
  assert.equal((await call('/acceso','a','POST')).status,303);
  assert.equal((await (await call('/api/access','a')).json()).state,'active');
+ assert.equal((await call('/ocr/worker.min.js')).status,401);
+ assert.equal((await call('/ocr/other.js','a')).status,404);
+ assert.equal((await call('/ocr/worker.min.js','a','POST')).status,405);
  await call('/acceso','a','POST');assert.equal(created,1);
  record.uploaded=new Date(Date.now()-48*3600000-1);assert.equal((await call('/api/source/prices/fixtures','a')).status,403);
  assert.match(await (await call('/','a')).text(),/terminó/);
@@ -488,3 +491,77 @@ import {sportsEvents,unionRows} from './web/globalboard.mjs';
   assert.ok(e.trendRows.some(r=>r.key==='half'&&r.side===0));
 }
 console.log('Tendencias y chat · datos parciales, rivales, cuotas, cambios de línea y cuatro deportes verificados.');
+
+{
+ const {parseTicket,fixturesFor,priceValue,decodeMarket}=await import('./web/ticket-parse.mjs');
+ const {assessLeg,ticketTotals,extraComparison}=await import('./web/ticket-model.mjs');
+ const {historyMarkets}=await import('./web/trend-data.mjs');
+ const {day}=await import('./web/model.mjs');
+ const {ticketLookup}=await import('./web/ticket-data.mjs');
+ const now=Date.now(),date=new Date(now+86400000).toISOString(),captureTime=new Date(now).toISOString();
+ const text='Combinada · 2 selecciones\nBarcelona - Valencia\nMás dei,5 goles    1.85\nBoston Celtics vs San Antonio Spurs\nMas de 166.5 puntos    1,65\nCuota total   3.05\nSaldo 90,00\nGanancia posible 105.00';
+ const ticket=parseTicket(text,day(date));
+ assert.deepEqual(ticket,{legs:[{event:'Barcelona - Valencia',market:'Más de 1.5 goles',price:'1.85'},{event:'Boston Celtics vs San Antonio Spurs',market:'Mas de 166.5 puntos',price:'1.65'}],expected:2,total:'3.05'});
+ const separate=parseTicket('Más de 2.5 goles 1.70\nBarcelona - Valencia\nGana Boston Celtics 2.00\nBoston Celtics - Toronto');
+ assert.equal(separate.legs[1].event,'Boston Celtics - Toronto');
+ const dated=parseTicket('Barcelona vs Valencia\nMañana 19:30\nTotal de goles\nMás de 1,5\n1,55\nImporte 99.00\nRetorno 153,45','2026-12-11');
+ assert.deepEqual(dated.legs,[{event:'Barcelona vs Valencia',price:'1.55',market:'Total de goles Más de 1,5',date:'2026-12-12'}]);
+ assert.equal(parseTicket('Barcelona vs Valencia\nMás de 2,5\nCuota total 1.63').legs[0].price,'1.63');
+ assert.equal(parseTicket('Barcelona vs Valencia\nMenos de 2,50').legs[0].price,'');
+ assert.equal(parseTicket('Barcelona vs Valencia\nMás de 2,5 goles@1.85').legs[0].price,'1.85');
+ assert.equal(parseTicket('Barcelona vs Valencia\nTotal 1.5 Más 1,66\nTotal de la apuesta 10.00').legs.length,1);
+ assert.equal(parseTicket('Barcelona vs Valencia\nTotal 1.5 Más 1,66\nTotal de la apuesta 10.00').legs[0].price,'1.66');
+ assert.equal(parseTicket('Apuesta simple\nSaldo 3,45\nRetorno 5,67').legs.length,0);
+ assert.equal(priceValue('1,85'),1.85);
+ for(const v of ['1','0.9','-170','1..42','1.35 €','2e1',''])assert.equal(priceValue(v),null);
+ const base={id:'x',date,captureTime,state:'pre',sport:'soccer',teams:[{name:'Barcelona',short:'BAR'},{name:'Valencia',short:'VAL'}],analysisSeries:[0,1].map(s=>Array.from({length:10},(_,i)=>({a:s?1:2,b:s?2:1,totals:{corners:10},forTeam:{corners:s?3:7},rival:'Rival '+i,sets:3,games:25,won:!s}))),offers:[{book:'Casa',totalMarket:{line:2.5,prices:[1.40,2]}}]};
+ const other={...base,id:'y',teams:[{name:'Mallorca'},{name:'Barcelona'}]};
+ assert.equal(fixturesFor('BAR vs VAL',[base,other])[0],base);
+ assert.equal(fixturesFor('Barcelona',[base,other]).length,2);
+ assert.equal(fixturesFor('Barcelona vs Espanyol',[base,other]).length,0);
+ const rows=historyMarkets(base,base.analysisSeries);
+ for(const [s,r,line] of [['Barcelona al menos 6 córners','Equipo-0-corners',5.5],['Doble oportunidad X2','Equipo-1-unbeaten',.5],['Gana Barcelona','Equipo-0-win',.5],['1X2 X','Partido-0-draw',.5],['Hándicap Barcelona -1.5','Equipo-0-margin',1.5],['Más de 1.5 goles','Partido-0-goals',1.5],['Menos de 10,5 córners','Partido-0-corners',10.5],['Ambos equipos marcan No','Partido-0-both',.5]]){
+  const {q}=decodeMarket(base,rows,s);assert.equal(q.id,r,s);assert.equal(q.line,line,s);
+ }
+ assert.equal(decodeMarket(base,rows,'Ambos marcan No').q.over,false);
+ assert.equal(decodeMarket(base,rows,'1X2 1',null,'Valencia - Barcelona').row.subject,'Valencia');
+ assert.equal(decodeMarket(base,rows,'Doble oportunidad 1X',null,'Valencia - Barcelona').row.side,1);
+ for(const s of ['Más de 1,75 goles','Hándicap asiático -1.25','Más de 1.5 tarjetas','James más de 1.5 goles','Goles','Gana Barcelona y más de 2.5 goles','Más de 2.5 goles del equipo'])assert.throws(()=>decodeMarket(base,rows,s),s);
+ const a=assessLeg({market:'Más de 2,5 goles',price:'1,40'},base);
+ assert.equal(a.p,11/12);assert.equal(a.ev,11/12*1.4-1);assert.equal(a.grade,'keep');
+ assert.ok(a.lines.some(s=>s.includes('Casa publicó')));
+ const b=assessLeg({market:'Menos de 2,5 goles',price:'1,60'},other);
+ assert.equal(b.grade,'remove');assert.equal(b.p,1/12);assert.ok(b.change);
+ const both=ticketTotals([a,b]);assert.equal(both.p,a.p*b.p);assert.equal(both.ev,a.p*b.p*1.4*1.6-1);assert.equal(both.without.index,1);
+ assert.equal(ticketTotals([a,b],'',0,0).without.p,b.p);
+ assert.equal(ticketTotals([a,b],'2,24').price,2.24);
+ assert.match(ticketTotals([a,b],'3.5').reason,/producto/);
+ assert.match(ticketTotals([a,b],'',3).reason,/indica/);
+ assert.match(ticketTotals([a,a]).reason,/mismo partido/);
+ assert.equal(extraComparison([a],base),null);assert.equal(extraComparison([a],other)?.quote.book,'Casa');
+ const missing=assessLeg({market:'Menos de 4.5 goles',price:''},base);
+ assert.equal(missing.ev,undefined);assert.equal(ticketTotals([missing]).ev,null);
+ assert.equal(assessLeg({market:'Más de 3 goles',price:'2'},base).p,undefined);
+ assert.equal(assessLeg({market:'Más de 2.5 goles',price:'2'},{...base,state:'in'}).p,undefined);
+ assert.equal(assessLeg({market:'Gana Barcelona',price:'2'},{...base,analysisSeries:base.analysisSeries.map(g=>g.slice(0,4))}).p,undefined);
+ assert.equal(ticketTotals([a,assessLeg({market:'No existe'},null)]).p,undefined);
+ const logs=base.analysisSeries[0].map((x,i)=>({...x,pts:i===3?6:12,min:24,passYds:260}));
+ const player={id:'p',name:'Neemias Queta',team:'BOS',side:0,logs};
+ const basket={...base,sport:'basketball',analysisPlayers:[player],offers:[],teams:[{name:'Boston Celtics'},{name:'San Antonio Spurs'}]};
+ const leg={market:'Queta 8+ puntos',price:'1.75'};
+ assert.equal(assessLeg(leg,basket).own.hits,9);
+ assert.equal(assessLeg(leg,{...basket,analysisPlayers:[{...player,flag:true}]}).p,undefined);
+ assert.equal(assessLeg({market:'Más de 22.5 juegos'},{...base,sport:'tennis'}).own.hits,10);
+ assert.equal(assessLeg({market:'Queta más de 220.5 yardas de pase'},{...basket,sport:'football'}).own.hits,10);
+ // Use an isolated fixture and fail if a slip or image crosses the network boundary.
+ const original=globalThis.fetch,requests=[];
+ try{
+  globalThis.fetch=async (url,opts)=>{requests.push([String(url),opts]);return Response.json({offers:[],props:[],specials:[]})};
+  const look=ticketLookup({board:()=>({events:[base],selected:base,currentDate:day(date),fresh:true,captured:captureTime}),
+   fixtures:async sport=>({rows:sport==='basketball'?[basket]:[]})});
+  const result=await look([...ticket.legs,{event:'DATO_PRIVADO',market:'PRUEBA PRIVADA',price:'1.837'}],()=>{},()=>true);
+  assert.equal(result.length,3);assert.ok(result[0].p>0);assert.ok(result[1].p>0);assert.equal(result[2].p,undefined);
+  assert.ok(requests.length);assert.ok(requests.every(([url,opts])=>!opts?.body&&!/PRIVAD|1\.837|166\.5|goles/.test(url)));
+ }finally{globalThis.fetch=original}
+ console.log('Mi boleto · lectura, cotización, cuatro deportes, alertas, simulación y privacidad verificadas.');
+}

@@ -253,6 +253,32 @@ async function trialAccess(request,env,start=false){
  }catch{return {state:'error'}}
 }
 
+// Only static OCR dependencies. Never forward the client's URL, body, headers or identity.
+const readerAssets={
+ 'tesseract.min.js':['tesseract.js@7.0.0/dist/','000c27d9cd0def655f77b36c72a389c0ab13793aa31cb4d7aab56d09c0afbc7e'],
+ 'worker.min.js':['tesseract.js@7.0.0/dist/','576b7df7e3393e137e51849357c9adb53fe7ac1bb69bfa06cf3d61520f182c6d'],
+ 'tesseract-core-lstm.js':['tesseract.js-core@7.0.0/','6510efc4e8b45c5465df30679b9911ffe0071cd2ee982fa064e6f5136ef2de85'],
+ 'tesseract-core-lstm.wasm':['tesseract.js-core@7.0.0/','66b17df6e20c5329a17ffa9c202a47eaa3e32500b253d4c7f38e7f2bc01457c3'],
+ 'spa.traineddata.gz':['@tesseract.js-data/spa@1.0.0/4.0.0_best_int/']
+};
+async function readerAsset(file){
+ if(!Object.hasOwn(readerAssets,file))return reply({},404);
+ const [dir,hash]=readerAssets[file];
+ const type=file.endsWith('.js')?'application/javascript':file.endsWith('.wasm')?'application/wasm':'application/octet-stream';
+ for(const origin of ['https://cdn.jsdelivr.net/npm/','https://unpkg.com/']){
+  try{
+   const r=await fetch(origin+dir+file,{signal:AbortSignal.timeout(11500),cf:{cacheTtl:86400}});
+   if(!r.ok)continue;
+   const bytes=await r.arrayBuffer();
+   if(hash){
+    const digest=await crypto.subtle.digest('SHA-256',bytes);
+    if(Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('')!==hash)continue;
+   }else if(bytes.byteLength<50000||new Uint8Array(bytes)[0]===60)continue;
+   return new Response(bytes,{headers:{'Content-Type':type,'Cache-Control':'private, max-age=604800','X-Content-Type-Options':'nosniff'}});
+  }catch{}
+ }
+ return reply({error:'Lector no disponible'},503);
+}
 export default {async fetch(request,env){
  const u=new URL(request.url),path=u.pathname;
  if(!['/style.css','/manifest.webmanifest','/icon192.png','/icon512.png','/favicon.ico'].includes(path)){
@@ -267,6 +293,7 @@ export default {async fetch(request,env){
  }
  if(u.pathname==='/api/regional-lines')return regionalLines(u,env);if(u.pathname==='/api/ledger')return ledger(request,env.BUCKET);
  if(request.method!=='GET')return new Response(null,{status:405});
+ if(path.startsWith('/ocr/'))return readerAsset(path.slice(5));
  const scan=u.pathname.match(/^\/api\/league-scan\/(20\d{2}-\d{2}-\d{2})\/(\d{1,2})$/);if(scan)return scanBatch(scan[1],Number(scan[2]));
  const fm=u.pathname.match(/^\/api\/fotmob-day\/(20\d{2}-\d{2}-\d{2})$/);
  if(fm){try{const r=await fetch('https://www.fotmob.com/api/data/matches?date='+fm[1].replaceAll('-','')+'&timezone=America%2FLa_Paz',{signal:AbortSignal.timeout(8500),cf:{cacheTtl:60}});

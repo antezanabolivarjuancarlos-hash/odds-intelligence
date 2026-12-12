@@ -173,7 +173,7 @@ export function attachTrends(node,e){
     const open=node.querySelector('.jc-streaks')?.open;
     node.innerHTML='<div class="jc-top"><h3>Tendencias</h3><span>'+rows.length+' series disponibles</span></div>'+
       controls(rows,row,choice,stats,e)+compare+'<article class="jc-card">'+card(row,choice,stats,e)+'</article>'+
-      scenarios(row,choice,stats)+'<div class="jc-actions">'+button('ask','Analizar en el chat')+button('pin',prior?'Cambiar fijada':'Fijar para comparar')+(stats.own.n?button('save','Crear tarjeta'):'')+'</div>'+
+      scenarios(row,choice,stats)+'<div class="jc-actions">'+button('ask','Analizar en el chat')+(e.addTicket?button('ticket','+ Mi boleto'):'')+button('pin',prior?'Cambiar fijada':'Fijar para comparar')+(stats.own.n?button('save','Crear tarjeta'):'')+'</div>'+
       '<details class="jc-streaks" '+(open?'open':'')+'><summary>Rachas de 8/10 o más · '+shortlist.length+'</summary>'+
       '<p>Frecuencias históricas en diez registros completos. La etiqueta indica si hay una cuota publicada.</p><div>'+
       shortlist.map(({row,over,line,hits,book,price},i)=>'<button type="button" data-streak="'+i+'"><b>'+hits+'/10</b><span>'+esc(caption(row))+
@@ -223,6 +223,7 @@ export function attachTrends(node,e){
       previewTrend(e,row,choice,evaluateTrend(e,row,choice),abbreviation);
       return;
     }
+    if(act==='ticket'){e.addTicket?.(row,choice);return}
     if(act==='ask'){e.askTrend?.({...choice});return}
     if(act==='reopen'){show(previous);return}
     if(Object.hasOwn(names,act)){

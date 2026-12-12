@@ -33,7 +33,7 @@ function people(text,items) {
   const excluded=['real','club','city','united','sporting','athletic','inter','deportivo'];
   return items.filter(x=>cleanName(x.name).split(' ').some(w=>w.length>=4&&!excluded.includes(w)&&contains(text,w)));
 }
-function findRow(t,e,rows,last){
+export function findRow(t,e,rows,last){
   const plain=cleanName(t);
   const current=rows.find(r=>r.id===last?.id);
   const players=[...new Set(rows.map(r=>r.player).filter(Boolean))];
