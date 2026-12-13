@@ -1,3 +1,4 @@
+import {acceptsImage} from './ticket-reader.mjs';
 import {day} from './model.mjs';
 import {escapeText as esc,evaluateTrend} from './trend-data.mjs';
 import {describe,ticketTotals,pc,fmt,signed,extraComparison} from './ticket-model.mjs';
@@ -16,7 +17,7 @@ const field=(name,value,placeholder,extra='')=>'<input data-key="'+name+'" value
 const label=(txt,input,cl='')=>'<label class="'+cl+'">'+txt+input+'</label>';
 const maxLegs=16;
 const layout='<div class="bt-head"><div><small>'+scan+' MI BOLETO</small><h2>Sube una imagen de tu combinada o apuesta simple</h2>'+
- '<p>El lector comprueba la imagen dos veces y separa cada partido con su mercado y cuota.</p></div>'+button('clear','Borrar todo','bt-reset')+'</div>'+
+ '<p>El lector compara varias lecturas, separa los renglones y marca cifras dudosas.</p></div>'+button('clear','Borrar todo','bt-reset')+'</div>'+
  '<dialog data-area="viewer" aria-label="Captura completa"><div>'+button('close','Cerrar')+'</div><img alt="Captura completa del boleto"></dialog>'+
  '<div class="bt-drop" data-area="drop"><button data-do="zoom" type="button" hidden class="bt-zoom"><img alt="Vista previa del boleto" data-area="thumb"><span>Ampliar</span></button><div class="bt-illus">'+scan+'</div>'+
  '<div class="bt-copy"><b>Arrastra tu captura o elígela de la galería</b><p>También puedes pegar una imagen aquí. Hasta 15 MB.</p></div>'+
@@ -159,11 +160,12 @@ export function attachTicket(node,getBoard,lookup){
   actionBtn('append-area').hidden=!url||!legs.length;
   actionBtn('other').hidden=!passes.length||passes.length<2||!choice;
   actionBtn('undo').hidden=!prior;
+  if(choice&&passes.length>1)actionBtn('other').textContent='Cambiar lectura · '+(choice.index+1)+'/'+passes.length;
   const summary=area('scan-summary'),pending=legs.filter(needsCheck).length;
   summary.hidden=!choice&&!notes.length&&!pending;
   summary.innerHTML=(choice?'<div class="bt-section"><b>'+(pending?pending+' por revisar':'Lectura completada')+'</b><label>Ubicación del partido<select data-where aria-label="Ubicación del partido">'+
      [['auto','Automática'],['top','Encima del mercado'],['bottom','Debajo del mercado']].map(([v,label])=>'<option value="'+v+'" '+(choice.order===v?'selected':'')+'>'+label+'</option>').join('')+'</select></label></div>':'')+
-   notes.map(text=>'<p>'+esc(text)+'</p>').join('')+(pending?'<p>Compara las filas marcadas con la imagen. Se omiten del cálculo hasta que las confirmes.</p>':'');
+   (choice&&passes[choice.index]?.label?'<p>Método seleccionado · '+esc(passes[choice.index].label)+'</p>':'')+notes.map(text=>'<p>'+esc(text)+'</p>').join('')+(pending?'<p>Compara las filas marcadas con la imagen. Se omiten del cálculo hasta que las confirmes.</p>':'');
   const ratio=url&&img.naturalHeight?img.naturalWidth/img.naturalHeight:0;
   rows.innerHTML=legs.map((leg,i)=>rowView(leg,i,ratio,loose)).join('');
   if(url)for(const image of rows.querySelectorAll('.bt-snippet img'))image.src=url;
@@ -226,7 +228,7 @@ export function attachTicket(node,getBoard,lookup){
  }
  async function read(input,region,target=-1){
   if(!input||reader)return;
-  if(!/^image\/(png|jpe?g|webp|bmp|avif|heic|heif)$/i.test(input.type)||input.size>15*1024*1024){note('Selecciona una imagen PNG, JPG o WebP de hasta 15 MB.');return}
+  if(!acceptsImage(input)){note('Selecciona una imagen PNG, JPG o WebP de hasta 15 MB.');return}
   if(!region){
    reset();sourceFile=input;
    url=URL.createObjectURL(input);img.src=url;zoom.hidden=false;
@@ -316,7 +318,7 @@ export function attachTicket(node,getBoard,lookup){
   if(action==='crop')return editor.open(url,-1);
   if(action==='append-area')return editor.open(url,-2);
   if(action==='region-row')return editor.open(url,i,legs[i].box);
-  if(action==='other')return pickReading(passes,choice.order,choice.index===0?1:0);
+  if(action==='other')return pickReading(passes,choice.order,(choice.index+1)%passes.length);
   if(action==='verify'){
    const leg=legs[i];
    if(!leg.verified&&(!leg.market.trim()||!leg.event.trim()||leg.price&&!priceValue(leg.price))){

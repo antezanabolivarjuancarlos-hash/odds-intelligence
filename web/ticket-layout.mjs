@@ -1,6 +1,6 @@
 import {addDays} from './model.mjs';
 export const strip=text=>String(text||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
-export const vs=/\s+(?:vs?\.?|contra|x|[-–—]|@)\s+(?=[^\d\s])/i;
+export const vs=/\s+(?:vs?\.?|contra|x|[-–—]|@)\s+(?=[^\d\s]|\d+[. ]+\p{L}|\d+\p{L})/iu;
 
 export function priceValue(raw){
  const str=String(raw??'').trim().replace(',','.');
@@ -9,7 +9,14 @@ export function priceValue(raw){
  return n>1&&n<1e7?n:null;
 }
 function normalized(s){
- return s.replace(/[‐‑–—]/g,'-').replace(/[^\S\n]+/g,' ').replace(/(\d)\s*([.,])\s*(?=\d)/g,'$1$2')
+ return s.replace(/(\d)\s*[’']\s*([0-9]{2})$/g,'$1.$2')
+  .replace(/(?:^|\s)[x×@]\s*(\d+[,.]\d{2,3})\s*$/i,' @$1')
+  .replace(/(?:^|\s)[\[(](\d+[.,]\d{2,3})[\])]\s*$/,' $1')
+  .replace(/(?:^|\s)[×✕✖✗☒ⓧ]\s*$/,'')
+  .replace(/\b1\s*[xх×]\s*2[.:]?\s*(?=[12Xx]\b)/gi,'1X2 ')
+  .replace(/(\d+[.,]\d)\s*(?=[@])/, '$1 ')
+  .replace(/\b((?:m[aá]s|menos)\s+de\s+\d+[.,]\d)(?=\d[.,]\d\d\b)/gi,'$1 ')
+  .replace(/[‐‑–—]/g,'-').replace(/[^\S\n]+/g,' ').replace(/(\d)\s*([.,])\s*(?=\d)/g,'$1$2')
   .replace(/(\d)[.,]([0-9])[Oo](?=\s|$)/g,'$1.$20')
   .replace(/\b(de|over|under)\s*[il|][.,]([05])\b/gi,'$1 1.$2')
   .replace(/(?:^|\s)[liI|][.,](\d{1,2})\b/g,' 1.$1').replace(/\b(de)(\d)/gi,'$1 $2')
@@ -110,7 +117,7 @@ function pricePart(text,right){
  return {body,value:dots(tail[1])};
 }
 function splitEvent(text){
- const line=text.replace(/\s*(?:–|—|−)\s*/g,' - ').replace(/\s+vs\.?\s*/i,' vs ');
+ const line=text.replace(/^([\p{L} .]{2,}\p{L})-(\p{L}[\p{L} .]{2,})$/u,'$1 - $2').replace(/\s*(?:–|—|−)\s*/g,' - ').replace(/\s+vs\.?\s*/i,' vs ');
  const parts=line.match(vs);
  if(!parts)return {};
  const left=line.slice(0,parts.index).trim(),right=line.slice(parts.index+parts[0].length).trim();
@@ -169,10 +176,31 @@ function alignNames(units,events){
   units.splice(i+1,1);
  }
 }
+// A single event name can wrap on a phone. Only join across an explicit separator.
+function joinFixtureRows(rows){
+ const result=[];
+ const name=s=>s&&/\p{L}/u.test(s)&&!mark.test(strip(s))&&!vs.test(s)&&!funds.test(strip(s))&&!skip.test(strip(s))&&!decorations.test(strip(s));
+ const sep=/^(?:[-–—]|vs?\.?|contra|@)$/i;
+ for(let i=0;i<rows.length;i++){
+  const a=rows[i],b=rows[i+1],c=rows[i+2];
+  const ending=/\s(?:[-–—]|vs?\.?|contra|@)$/i.test(a.text.trim());
+  const leading=b&&/^(?:[-–—]|vs?\.?|contra|@)\s/i.test(b.text.trim());
+  const alone=b&&sep.test(b.text.trim());
+  const right=alone?c:b;
+  if((ending||leading||alone)&&name(a.text)&&name(right?.text)&&!(b.gap>2.5)&&!(right.gap>2.5)){
+   const span=[a,b,...(alone?[c]:[])];
+   const rect=span.every(x=>Number.isFinite(x.y0))?union(span):{};
+   result.push({...a,...rect,text:span.map(x=>x.text).join(' '),right:right.right,wrapped:true,
+    numeric:Math.min(...span.map(x=>x.numeric??100))});
+   i+=span.length-1;
+  }else result.push(a);
+ }
+ return result;
+}
 function collect(rows,baseDate,events){
  const units=[],notes=[];
  let total='',expected=0,expectTotal=false,skipAmount=false,footer=false;
- for(const src of rows){
+ for(const src of joinFixtureRows(rows)){
   let line=normalized(src.text.replace(/[−–—]/g,' - ').replace(/^\s*(?:[●○◉•›✓✔✗×✕★✪⚽🏀🎾✅⏱>]|[([{]?\d{1,2}[.)\]]\s+)\s*/u,''))
    .replace(/^(?:partido|evento|mercado|selecci[oó]n)\s*:\s*/i,'')
    .replace(/^(?:[|•_*#~]+|[×✕✓✔])\s*/,'').replace(/\s*[|•_*~✓✔×]+$/,'').trim();
@@ -198,16 +226,17 @@ function collect(rows,baseDate,events){
   if(!line){if(stamp.date)units.push({src,date:stamp.date,body:''});continue}
   n=strip(line);
   if(skip.test(n)||decorations.test(n)||/^[^a-z0-9]+$/.test(n)||/^(?:aceptar|cambiar cuota|realizar apuesta|añadir|multiples|eliminar todo|apuestas? (?:abiertas?|deportivas?)|ganancias potenciales)\b/.test(n))continue;
+  const compact=/^[\p{L} .]{2,}\p{L}-\p{L}[\p{L} .]{2,}$/u.test(line);
   const parsed=pricePart(line,src.right);
   const fixture=splitEvent(parsed.body);
   if(footer&&!fixture.event&&!mark.test(n))continue;
   if(fixture.event)footer=false;
   const body=(fixture.body??parsed.body).replace(/\s+-\s+/g,' ').replace(/^[\s:]+|[\s:]+$/g,'').trim();
   const b=strip(body);
-  const category=heading.test(b);
+  const category=heading.test(b)||/^(?:total(?: de)? (?:goles|corners|puntos|juegos|sets)|(?:goles|corners|puntos|juegos|sets) totales) \d+(?:[,.]\d)?$/.test(b);
   const selection=direction.test(b)||choice.test(b)||mark.test(b)&&!category;
   const altered=/[lIiO|][.,]\d|\d[.,]\d?[Oo]\b/.test(src.text);
-  units.push({src,event:fixture.event,body,price:parsed.value,solo:parsed.solo,date:stamp.date,category,selection,altered});
+  units.push({src,event:fixture.event,inferred:!!(fixture.event&&compact),body,price:parsed.value,solo:parsed.solo,date:stamp.date,category,selection,altered});
  }
  // Where an over/under instruction wraps before its line, the first isolated
  // half point is part of the market, not a second price.
@@ -243,6 +272,30 @@ function partition(units,order){
  flush();
  return groups;
 }
+// A visible gap may divide cards that use different reading orders. Require
+// a separate game and its selection on both sides, never just a pair of prices.
+function byCard(units,expected){
+ const anchors=units.flatMap((u,i)=>u.event?[i]:[]);
+ if(anchors.length<2||anchors.length>16)return;
+ const cuts=[0];
+ for(let i=1;i<anchors.length;i++){
+  const first=anchors[i-1],last=anchors[i];
+  const gaps=[];
+  for(let j=first+1;j<=last;j++)gaps.push({index:j,size:units[j].src.gap||0});
+  gaps.sort((a,b)=>b.size-a.size);
+  if(gaps[0].size<1.55||gaps[0].size<(gaps[1]?.size||0)*1.5)return;
+  cuts.push(gaps[0].index);
+ }
+ const cards=cuts.map((start,i)=>units.slice(start,cuts[i+1]));
+ if(!cards.every(c=>c.some(u=>u.selection)&&c.some(u=>u.event)&&!c.some(u=>u.detached)))return;
+ const groups=cards.map(c=>{
+  const a=gather(c,'top',0),b=gather(c,'bottom',0);
+  return a.score>=b.score?a:b;
+ });
+ const legs=groups.flatMap(g=>g.legs);
+ if(legs.some(l=>!l.event||!l.market))return;
+ return {order:'cards',legs,unassigned:groups.flatMap(g=>g.unassigned),score:groups.reduce((n,g)=>n+g.score,0)-(expected?Math.abs(expected-legs.length)*7:0)};
+}
 function sliceFor(units){
  const rows=units.map(u=>u.src).filter(r=>Number.isFinite(r.y0));
  if(!rows.length)return;
@@ -275,6 +328,13 @@ function gather(units,order,expected){
    const body=parts.filter(u=>!watch.includes(u));
    let market=body.map(u=>u.body).join(' ').replace(/\s+/g,' ').trim();
    const issues=[];
+   // Headings sometimes repeat the threshold above the chosen side.
+   if(body.length===2&&body[0].category&&body[1].selection){
+    const a=body[0].body.match(/ (\d+[.,]\d)$/)?.[1];
+    const b=body[1].body.match(/\b(\d+[.,]\d)\b/)?.[1];
+    if(a&&b&&dots(a)===dots(b))market=body[0].body.slice(0,-a.length)+body[1].body;
+    else if(a&&b)issues.push('Hay dos líneas distintas en el mismo mercado.');
+   }
    if(amounts.length>1){
     issues.push('Hay varias cuotas posibles. Elige la que corresponde a este mercado.');
     loose.push(...amounts.map(a=>a.price));
@@ -283,6 +343,8 @@ function gather(units,order,expected){
    let price=offer?.price||'';
    if(!event&&!market&&price){loose.push(price);parts=[];amounts=[];selected=false;return}
    const contributors=[...new Set([...parts,...amounts,...watch,...(anchor?[anchor]:[])])];
+   if(/^total\s+[12]\s+\(?\d/i.test(market))issues.push('Confirma que el número de equipo coincide con el orden de los rivales.');
+   if(contributors.some(x=>/\d[.,]\d\d[.,]\d\d|[\d][’']\d/.test(x.src.text)))issues.push('Hay cifras muy juntas. Revisa la separación de línea y cuota.');
    if(inferred)issues.push('Los rivales aparecen sin separador. Comprueba sus nombres y el orden.');
    if(!event)issues.push('No encontré los dos rivales en este bloque.');
    if(!market)issues.push('No pude leer el mercado junto a este partido.');
@@ -344,13 +406,14 @@ export function inspectTicket(input,baseDate='',mode='auto',events=[]){
  }
  const {units,total,expected,notes}=collect(rows,baseDate,events);
  const up=gather(units,'top',expected),down=gather(units,'bottom',expected);
- const picked=mode==='bottom'||mode==='auto'&&down.score>up.score?down:up;
+ const cards=mode==='auto'?byCard(units,expected):null;
+ const picked=cards||(mode==='bottom'||mode==='auto'&&down.score>up.score?down:up);
  const {legs,unassigned}=picked;
  if(legs.length===1&&!legs[0].price&&total&&!unassigned.length&&expected<=1){
   legs[0].price=total;
   legs[0].issues=legs[0].issues.filter(s=>!s.startsWith('Falta una cuota'));
  }
- if(mode==='auto'&&Math.abs(up.score-down.score)<1&&up.legs.length===down.legs.length){
+ if(!cards&&mode==='auto'&&Math.abs(up.score-down.score)<1&&up.legs.length===down.legs.length){
   for(let i=0;i<legs.length;i++){
    const a=up.legs[i],b=down.legs[i];
    if(a.event!==b.event||a.price!==b.price||a.market!==b.market)legs[i].issues.push('El orden es ambiguo. Comprueba si el partido está arriba o abajo.');
@@ -358,9 +421,15 @@ export function inspectTicket(input,baseDate='',mode='auto',events=[]){
  }
  if(unassigned.length)notes.push('Hay cuotas sueltas. No se asignaron por orden para evitar cruces entre partidos.');
  if(legs.length&&expected&&legs.length!==expected)notes.push('El número de selecciones no coincide con el encabezado.');
- if(!expected&&total&&legs.length&&legs.every(l=>priceValue(l.price))){
+ if(total&&legs.length&&legs.every(l=>priceValue(l.price))){
   const product=legs.reduce((a,l)=>a*priceValue(l.price),1);
   if(Math.abs(Number(total)-product)>Math.max(.02,product*.015))picked.score-=5;else picked.score+=4;
+ }
+ if(total&&legs.length>1&&legs.every(l=>priceValue(l.price))){
+  const product=legs.reduce((v,l)=>v*priceValue(l.price),1);
+  if(Math.abs(Number(total)-product)>Math.max(.02,product*.015)){
+   for(const l of legs)l.issues.push('El producto difiere de la cuota total. Verifica el precio.');
+  }
  }
  const keys=legs.map(l=>strip(l.event)+'|'+strip(l.market));
  for(const [i,l] of legs.entries()){
@@ -381,6 +450,16 @@ export function chooseScan(passes,baseDate='',mode='auto',events=[]){
   const outcome=inspectTicket(p.rows,baseDate,mode,events);
   return {...outcome,source:p,rank:outcome.legs.length?outcome.rank+(p.confidence||0)/130:-1000};
  }).sort((a,b)=>b.rank-a.rank);
+ const signature=l=>[pairKey(l.event),pairKey(l.market),Number(l.price)||0].join('|');
+ for(const a of candidates){
+  const signatures=a.legs.map(signature);
+  if(!signatures.length)continue;
+  for(const b of candidates){
+   if(a===b||b.legs.length!==a.legs.length)continue;
+   a.rank+=1.35*b.legs.filter(l=>signatures.includes(signature(l))).length/a.legs.length;
+  }
+ }
+ candidates.sort((a,b)=>b.rank-a.rank);
  const first=candidates[0];
  if(!first)return;
  const otherCount=candidates.slice(1).find(c=>c.legs.length>first.legs.length&&c.legs.every(l=>l.event&&l.market));
@@ -399,10 +478,12 @@ export function chooseScan(passes,baseDate='',mode='auto',events=[]){
    });
    if(near.length!==1)continue;
    const alt=near[0];
+   if(leg.event&&alt.event&&pairKey(leg.event)!==pairKey(alt.event))leg.issues.push('Las lecturas difieren en los rivales. Comprueba los nombres.');
    if(leg.price&&alt.price&&Number(leg.price)!==Number(alt.price))leg.issues.push('Las lecturas difieren en la cuota. Verifica '+leg.price+' frente a '+alt.price+'.');
    if(digits(leg.market)&&digits(alt.market)&&digits(leg.market)!==digits(alt.market))leg.issues.push('Las lecturas difieren en la línea. Comprueba el número.');
    if(direction.test(strip(leg.market))&&direction.test(strip(alt.market))&&/\b(menos|under)\b/.test(strip(leg.market))!==/\b(menos|under)\b/.test(strip(alt.market)))leg.issues.push('Confirma si pide más o menos.');
   }
+  leg.issues=[...new Set(leg.issues)];
  }
  return first;
 }

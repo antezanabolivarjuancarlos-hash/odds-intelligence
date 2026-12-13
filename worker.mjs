@@ -202,7 +202,10 @@ async function regionalLines(u,env){
  }
  try{
   const [catalog,events]=await Promise.all([read('bookmakers',{},3600000),read('events/search',{query:home,status:'upcoming'},180000)]);
-  const books=catalog.map(b=>typeof b==='string'?b:b.name).filter(n=>['1xbet','metabet','micasino','micasinocom'].includes(norm(n)));
+  const priority=['1xbet','metabet','micasino','micasinocom','bet365','pinnacle','betfair','draftkings','fanduel','williamhill','bwin','betway','unibet','betmgm'];
+  const available=catalog.map(b=>typeof b==='string'?b:b.name).filter(n=>typeof n==='string'&&n.trim());
+  const order=n=>priority.includes(norm(n))?priority.indexOf(norm(n)):priority.length;
+  const books=[...new Set(available)].sort((a,b)=>order(a)-order(b)).slice(0,10);
   const ev=events.find(x=>x.sport?.slug===sports[sport]&&norm(x.home)===norm(home)&&norm(x.away)===norm(away)&&Math.abs(Date.parse(x.date)-Date.parse(date))<=1800000);
   const offers=[],props=[],specials=[];
   if(ev&&books.length){
@@ -211,17 +214,20 @@ async function regionalLines(u,env){
     if(!books.some(n=>norm(n)===norm(book))||!Number.isFinite(Date.parse(m.updatedAt))||Date.now()-Date.parse(m.updatedAt)>3600000||Date.parse(m.updatedAt)>Date.now())continue;
     for(const v of m.odds||[]){
      const quoteTime=m.updatedAt,prices=[Number(v.home),...(sport==='soccer'?[Number(v.draw)]:[]),Number(v.away)];
+     if(m.suspended||m.isSuspended||v.suspended||v.isSuspended)continue;
      if(m.name==='ML'&&prices.every(x=>x>1))offers.push({book,prices,quoteTime});
+     if(m.name==='Spread'&&sport!=='tennis'&&v.hdp!=null&&String(v.hdp).trim()&&Number.isInteger(Number(v.hdp)*2)&&Number(v.home)>1&&Number(v.away)>1)
+      offers.push({book,prices:[],handicap:{line:Number(v.hdp),prices:[Number(v.home),Number(v.away)]},quoteTime});
      const line=Number(v.hdp),pair=[Number(v.over),Number(v.under)];
      if(!(line>=0&&line%1===.5&&pair.every(x=>x>1)))continue;
      const marketName=m.name.toLowerCase().trim();
-     const special={'total corners':['corners',-1],'corners totals':['corners',-1],'home team total corners':['corners',0],'away team total corners':['corners',1],'home team total goals':['goals',0],'away team total goals':['goals',1],'home team total points':['points',0],'away team total points':['points',1]}[marketName];
+     const special={'total shots':['shots',-1],'total shots on target':['target',-1],'total yellow cards':['yellow',-1],'total fouls':['fouls',-1],'total offsides':['offsides',-1],'total corners':['corners',-1],'corners totals':['corners',-1],'home team total corners':['corners',0],'away team total corners':['corners',1],'home team total goals':['goals',0],'away team total goals':['goals',1],'home team total points':['points',0],'away team total points':['points',1]}[marketName];
      if(special)specials.push({book,quoteTime,key:special[0],side:special[1],line,prices:pair});
      if(sport==='tennis'&&['total games','total sets','games totals','sets totals'].includes(marketName)){
       specials.push({book,quoteTime,key:marketName.includes('games')?'games':'sets',side:-1,line,prices:pair});
      }
      if(m.name==='Totals'&&sport!=='tennis')offers.push({book,prices:[],totalMarket:{line,prices:pair},quoteTime});
-     const stat={'Player Props - Points':'pts','Player Props - Rebounds':'reb','Player Props - Assists':'ast','Player Props - Threes':'three','Player Props - Points + Rebounds + Assists':'pra'}[m.name];
+     const stat={'Player Props - Shots':'shots','Player Props - Shots on Target':'target','Player Props - Passing Yards':'passYds','Player Props - Receiving Yards':'recYds','Player Props - Rushing Yards':'rushYds','Player Props - Points':'pts','Player Props - Rebounds':'reb','Player Props - Assists':'ast','Player Props - Threes':'three','Player Props - Points + Rebounds + Assists':'pra'}[m.name];
      if(stat&&v.label)props.push({book,quoteTime,stat,player:v.label,line,prices:pair});
     }
    }

@@ -1,7 +1,8 @@
 import {parseMarket, observed} from './query.mjs';
-import {publishedRows} from './house.mjs';
-import {matchMarkets} from './desk-analysis.mjs';
-import {historyMarkets,initialSelection,evaluateTrend,selectionText,sample,cleanName,decimal,escapeText as esc,dateOf} from './trend-data.mjs';
+import {numbers,opportunities} from './analyst.mjs';
+import {evidence as estimate} from './line-evidence.mjs';
+import {classify,contextAnswer,modelState,installModel,planQuestion} from './match-assistant.mjs';
+import {historyMarkets,initialSelection,selectionText,sample,cleanName,decimal,escapeText as esc,dateOf} from './trend-data.mjs';
 
 const norm=text=>text.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 const fmt=n=>decimal(n.toFixed(1));
@@ -23,8 +24,8 @@ const aliases=[
   ['recYds',/yardas (de|por) recepcion/],['totalYards',/yardas/],['rec',/recepciones/],
   ['oreb',/rebotes ofensivos/],['dreb',/rebotes defensivos/],['reb',/rebote/],['three',/triples?|3pm/],
   ['ast',/asistencia/],['blk',/tapones|bloqueos/],['stl',/robos/],['min',/minutos/],
-  ['goals',/\bgol(es)?\b/],['points',/\bpuntos?\b|\bpts\b/],['draw',/\bempate\b/],
-  ['win',/\b(gana|ganara|victoria|ganador)\b/]
+  ['goals',/\bgol(es)?\b/],['points',/\bpuntos?\b|\bpts\b/],['unbeaten',/gana o empata|no pierde|doble oportunidad/],['draw',/\bempate\b/],
+  ['win',/\b(gana|ganara|ganar|victoria|ganador|ganase|triunfo|venza)\b/]
 ];
 const contains=(text,name)=>name&&(' '+text+' ').includes(' '+name+' ');
 function people(text,items) {
@@ -97,11 +98,14 @@ export function findRow(t,e,rows,last){
 function parseSelection(t,e,row,last){
   const same=last?.id===row.id;
   const next=same?{...last}:initialSelection(e,row);
-  const price=t.match(/(?:cuota\s*[:=]?|@)\s*(\d+(?:[.,]\d+)?)/);
+  const price=t.match(/(?:cuota(?:\s+(?:de|a|es|sube a|baja a))?\s*[:=]?|me pagan|paga(?:n)?(?: a)?|@)\s*(\d+(?:[.,]\d+)?)/)||
+    (/\d[.,]\d.*\sa\s+\d+[.,]\d{2,3}\s*\??$/.test(t)&&t.match(/\sa\s+(\d+[.,]\d{2,3})\s*\??$/))||
+    (same&&t.match(/^(?:¿?y\s+)?(?:si\s+)?(?:(?:sube|baja|pasa|queda)\s+)?(?:a|en)\s+(\d+[.,]\d{2,3})\s*\??$/));
   const window=t.match(/ultim[oa]s?\s+(5|10|cinco|diez)\b/);
-  const setVenue=/como local|de local|en casa/.test(t)?'home':/de visita|como visitante|fuera de casa/.test(t)?'away':/todas las sedes/.test(t)?'all':null;
+  const setVenue=/de visita|como visitante|fuera de casa/.test(t)?'away':/como local|de local|en casa/.test(t)?'home':/todas las sedes/.test(t)?'all':null;
   if(window)next.size=['5','cinco'].includes(window[1])?5:10;
-  if(setVenue&&row.logs.some(g=>g.home!=null))next.venue=setVenue;
+  if(setVenue&&setVenue!=='all'&&!row.logs.some(g=>g.home!=null))throw Error('Esta serie no incluye el dato de local o visitante.');
+  if(setVenue)next.venue=setVenue;
   const clean=t.replace(price?.[0]||'','').replace(window?.[0]||'','')
     .replace(/\b3pm\b/g,'triples').replace(/\b76ers\b/g,'sixers')
     .replace(/\b[ar]?\d+\/10\b/g,'').replace(/\b[a-z]+\b/g,w=>words.includes(w)?String(words.indexOf(w)):w)
@@ -111,6 +115,7 @@ function parseSelection(t,e,row,last){
   const over=/\b(mas de|over|al menos|minimo|supera|superara|mas que)\b|>/.test(clean);
   if(under&&over)throw Error('Indica una sola dirección para la línea.');
   if(under||over)next.over=!under;
+  if(row.binary&&nums.length)throw Error('Este mercado se evalúa por resultado. Indica la cuota con la palabra «cuota» o elige una estadística con línea.');
   if(nums.length>1)throw Error('Usa una línea a la vez. Para incluir el precio puedes escribir «cuota 1,85».');
   if(!row.binary&&nums.length){
     const number=Number(nums[0].replace(',','.'));
@@ -138,36 +143,8 @@ function parseSelection(t,e,row,last){
   return next;
 }
 
-function priceArgument(e,row,q,stats){
-  const published=stats.quote,price=q.price||(!published?.archive&&published?.price);
-  const source=q.price?'Cuota que indicaste · '+price.toFixed(2):published?
-    (published.archive?'Archivo · ':'')+published.book+' · '+published.price.toFixed(2):'';
-  const pre=e.state==='pre'&&Date.parse(e.date)>Date.now();
-  const observedValue=observed(e,{...q,side:row.category==='Partido'?-1:row.side,key:row.key});
-  if(!pre)return !row.player&&observedValue!=null?'Resultado del encuentro · '+observedValue+' en esta selección.':'El historial se limita a los partidos previos al encuentro.';
-  if(row.player?.flag)return 'Disponibilidad en duda · '+row.player.flag+'. Revisa el parte antes de valorar la línea.';
-  if(!price){
-    const near=stats.offers.filter(o=>!o.archive&&o.over===q.over).sort((a,b)=>Math.abs(a.line-q.line)-Math.abs(b.line-q.line))[0];
-    return (source?source+'. ':'')+'Valor pendiente. Falta una cuota vigente para esta línea y este lado.'+
-      (near?' '+near.book+' tiene '+selectionText(row,near)+' a '+near.price.toFixed(2)+'. Es otra línea.':'');
-  }
-  if(Number.isInteger(q.line)||stats.own.pushes||row.key==='win'&&e.sport==='football')return source+'. Para valorar el precio hace falta confirmar cómo se liquidan los empates.';
-  const intro=source+'. Necesitas superar '+pct(1/price)+' para cubrir el precio. ';
-  if(price<1.4)return intro+'Está por debajo del mínimo de 1,40.';
-  const samples=row.player||!row.compare.length&&row.category==='Tenista'?[row.logs]:[row.logs,row.compare];
-  const opposite={home:'away',away:'home',all:'all'}[q.venue];
-  const data=samples.map((g,i)=>sample(g,i?{...q,venue:opposite}:q));
-  if(data.some(x=>x.n<8))return intro+'La muestra es demasiado corta para atribuir valor.';
-  const rates=data.map(x=>(x.hits+1)/(x.n+2));
-  const last=data.map(x=>sample(x.known,{...q,size:5,venue:'all'})).map(x=>(x.hits+1)/(x.n+2));
-  const stress=Math.max(.01,Math.min(...rates,...last)-.05);
-  const mean=rates.reduce((a,b)=>a+b,0)/rates.length;
-  const verdict=price>3||Math.abs(mean-1/price)>=.25?'La diferencia con el mercado requiere revisión.':
-    stress*price>=1.03?'Hay valor estimado bajo este criterio.':'El precio no supera el filtro de valor.';
-  return intro+verdict+' La menor frecuencia suavizada de las muestras y sus cinco registros recientes, con cinco puntos de descuento, queda en '+pct(stress)+'.';
-}
 function trendAnswer(e,row,q){
-  const stats=evaluateTrend(e,row,q),{own,rival,direct}=stats;
+  const data=estimate(e,row,q),{own,rival,direct}=data.stats;
   const subject=row.category==='Partido'?'Partidos de '+row.subject:row.subject;
   if(!own.n)return message('No hay registros medidos para esa selección. Prueba otra sede o una muestra más amplia.');
   const venue={home:' como local',away:' de visita',all:''}[q.venue];
@@ -192,113 +169,190 @@ function trendAnswer(e,row,q){
     if(next.line>=0||row.key==='margin')evidence.push('Si exiges '+selectionText(row,next)+', se cumple en '+sample(row.logs,next).hits+'/'+own.n+'.');
   }
   if(own.missing)evidence.push('Se excluyeron '+own.missing+' partidos sin registro de esta métrica.');
-  const price=priceArgument(e,row,q,stats);
-  return {q,html:'<h4>'+esc(subject)+' · '+esc(selectionText(row,q))+'</h4><p><b>'+esc(result)+'</b></p><p>'+esc(evidence.join(' '))+'</p><p>'+esc(price)+'</p>'};
+  const value= numbers(e,row,q,data);
+  const current=observed(e,{...q,side:row.category==='Partido'?-1:row.side,key:row.key});
+  if(!row.player&&e.state!=='pre'&&current!=null)evidence.unshift('Registro del encuentro actual · '+current+'.');
+  const market=row.binary||row.key==='margin'?'':' · '+(q.over?'Más':'Menos')+' de '+decimal(q.line);
+  return {q,html:'<h4>'+esc(subject)+' · '+esc(selectionText(row,q)+market)+'</h4><p><b>'+esc(result)+'</b></p><p>'+esc(evidence.join(' '))+'</p>'+value};
 }
-function recommended(t,e,groups){
-  if(e.sport==='tennis'||e.state!=='pre'){
-    return message('Las recomendaciones de valor necesitan una cuota previa comparable. Puedo analizar el gráfico y contrastar la línea con el historial.');
-  }
-  const max=Number(t.match(/\b([123])\s*(?:picks?|recomendaciones|pronosticos)/)?.[1]||3);
-  const markets=matchMarkets(e,groups,e.analysisPlayers||[]);
-  const first=markets[0],qualify=markets.filter(x=>x.eligible).slice(0,max);
-  if(!qualify.length){
-    const detail=first?' '+first.label+' está en observación en '+first.book+' a cuota '+first.price.toFixed(2)+'. '+first.why:' Falta una cuota vigente con suficientes antecedentes comparables.';
-    return message('Ninguna línea supera los filtros de valor.'+detail);
-  }
-  return {html:qualify.map(r=>'<h4>'+esc(r.label)+'</h4><p>'+esc(r.book)+' · '+r.price.toFixed(2)+'</p><p>'+esc(r.why)+'</p>').join('')};
+function teamText(t,e){
+ return t.replace(/\b(?:equipo local|el local)\b/g,()=>norm(e.teams[0].name))
+ .replace(/\b(?:equipo visitante|el visitante)\b/g,()=>norm(e.teams[1].name))
+ .replace(/\b(?:barca|barsa)\b/g,e.teams.some(x=>/barcelona/i.test(x.name))?'barcelona':'barca')
+ .replace(/\b(?:saques?|tiros?) de esquina\b/g,'corners')
+ .replace(/\b(?:superior a|por encima de|mayor (?:a|que))\b/g,'mas de')
+ .replace(/\b(?:inferior a|por debajo de|menor (?:a|que))\b/g,'menos de')
+ .replace(/(?<!al )\b(?:mas|menos) (?=\d)/g,m=>m.trim()+' de ')
+ .replace(/\b(?:disparos|tiros|remates) al arco\b/g,'remates a puerta');
 }
-export function respond(text,e,last){
-  const t=norm(text.trim()),groups=e.analysisSeries||[[],[]],brief=e.analysisBrief;
-  const rows=e.trendRows||historyMarkets(e,e.tennisHistory||groups,e.analysisPlayers||[]);
-  if(/arbitr|referi|juez/.test(t))return message([e.assignment?.ref||brief?.refs?.join(', ')||e.previewInfo?.ref||'La designación aún no aparece en las fuentes de este partido.',e.assignment?.source||brief?.refSource].filter(Boolean).join(' · '));
-  if(/lesion|bajas|alineaci|titular/.test(t)){
-    const injuries=(brief?.injuries||[]).map(x=>x.name+' · '+x.status);
-    const starters=(brief?.teams||[]).map(x=>x.starters?.length?x.name+' · '+x.starters.join(', '):'').filter(Boolean);
-    return message([injuries.join('. ')||'Sin parte de lesiones confirmado en esta ficha.',...starters].join(' '));
+export function respond(text,e,last,plan=null){
+ const t=teamText(norm(text.trim()),e),groups=e.analysisSeries||[[],[]];
+ const rows=e.trendRows||historyMarkets(e,e.tennisHistory||groups,e.analysisPlayers||[]);
+ const teams=people(cleanName(t),e.teams),side=teams.length===1?e.teams.indexOf(teams[0]):-1;
+ const prior=last||e.trendSelection;
+ const byName=rows.some(r=>r.player&&people(cleanName(t),[r.player]).length);
+ const specific=aliases.some(([,re])=>re.test(t))||byName||rows.some(r=>contains(cleanName(t),cleanName(r.label)));
+ const stripped=e.teams.reduce((s,team)=>s.replace(norm(team.name),' '),t);
+ const follow=!!prior&&/cuota (?:sube|baja|pasa|esta)|^(?:¿?y\b|¿?si\b|¿?a\s+\d)|cuota\s*(?:de|a|es|:)?\s*\d|@|riesgo|argument|grafica|esa (?:linea|opcion)|por que|si sube|si baja|me pagan/.test(t);
+ let intent=classify(stripped);
+ if(/arbitr|referi|juez central|quien pita/.test(t))intent='referee';
+ else if(/clasificar|clasificacion de la liga|puesto en la tabla|que se juega/.test(t))intent='stakes';
+ else if(/lesion|bajas\b|alineaci|titular|sancionad/.test(t))intent='lineup';
+ else if(/desajustes?|error(?:es)? (?:de|en)|inflada|mal puest|anomali/.test(t))intent='gap';
+ else if(/cara a cara|h2h|enfrentamientos? directos?|entre si/.test(t))intent='heads';
+ else if(/quien (?:gana|ganara|es (?:el )?favorito)|cual (?:ganara|gana)/.test(t)&&side<0)intent='winner';
+ else if(/recomendacion|recomiend|picks?\b|pronostico|mejores? (opciones|mercados)|alto valor/.test(t)&&!specific&&!follow)intent='picks';
+ else if(/(?:cuotas|casas|lineas disponibles|mejor cuota)/.test(t)&&!specific&&!follow)intent='price';
+ else if(!specific&&!follow&&/forma reciente|como llegan|ultimos partidos|historial|racha/.test(t))intent='form';
+ else if(plan&&['unknown','market'].includes(intent))intent=plan.intent;
+ if(intent==='winner'){
+  const compare=contextAnswer('compare',t,e,side);
+  if(!rows.length)return compare;
+  const analysis=rows.filter(r=>r.key==='win'&&!r.player).map(r=>trendAnswer(e,r,{id:r.id,line:.5,over:true,size:10,venue:'all'}));
+  return {html:compare.html+analysis.map(r=>r.html).join('')+paragraphNote('Las estimaciones históricas de cada lado se calculan por separado. En fútbol existe también el empate.')};
+ }
+ const direct=/arbitr|lesion|alineaci|bajas\b|clima|lluvia|estadio|desajuste|error|entre si|clasificar|puesto en la tabla/.test(t);
+ if(['referee','lineup','weather','stakes','venue','heads','gap'].includes(intent)&&((!follow&&!specific)||direct))return contextAnswer(intent,t,e,side);
+ if(!specific&&!follow){
+  if(intent==='picks')return opportunities(e,rows,t,side,trendAnswer);
+  const context=contextAnswer(intent,t,e,side);
+  if(context)return context;
+ }
+ if(!rows.length)return message(e.trendRows?'Faltan antecedentes para este partido. Puedes preguntar por las cuotas o el árbitro.':'Se están consultando los antecedentes del partido.');
+ try{
+  const previous=rows.find(r=>r.id===prior?.id);
+  const explicitTeam=/\b(?:el equipo|este equipo)\b/.test(t);
+  if(explicitTeam&&side===-1&&!previous)throw Error('Indica el equipo que quieres analizar.');
+  if(/(tarjetas|cartulinas)/.test(t)&&!/(amarilla|roja)/.test(t))throw Error('¿Amarillas o rojas? Las reglas para sumar tarjetas varían según la casa.');
+  if(!specific&&!follow&&intent==='unknown'&&side>=0&&!/gana|vence|ganar/.test(t))return contextAnswer('preview',t,e,side);
+  const named=t.match(/^(?:¿?(?:el |la )?)?([\p{L}]+(?:\s+[\p{L}]+){0,2})\s+(?:hace|hara|saca|sacara|marca|anota|anotara|consigue|logra|promedia|lanza|supera|llega a)\b/u)?.[1];
+  if(named&&side<0&&!byName&&!/^(?:que|quien|cuanto|cuanta|cual|como|probabilidad|equipo|partido|total|local|visitante|rival|el rival|el equipo|si|y|se)\b/.test(named))throw Error('No identifico a ese equipo o jugador en la ficha. Comprueba el nombre antes de valorar el mercado.');
+  let row;
+  if(!specific&&previous&&(intent==='risk'||follow)&&side<0&&!/rival|otro equipo|otra jugadora/.test(t))row=previous;
+  if(!row&&!specific&&plan?.intent==='market'&&plan.key&&!/\d/.test(t)){
+   const i=side>=0?side:plan.subject==='primero'?0:plan.subject==='segundo'?1:-1;
+   row=rows.find(r=>r.key===plan.key&&!r.player&&(i<0?r.category==='Partido':r.side===i&&r.category!=='Partido'));
   }
-  if(/recomendacion final|recomiend|picks?\b|pronostico|mejores? (opciones|mercados)|alto valor/.test(t)&&!aliases.some(([,re])=>re.test(t))){
-    if(e.sport==='tennis'){
-      const report=respond('Forma reciente',e);
-      return {html:report.html+'<p>Selecciona una línea de juegos o sets en Tendencias para contrastarla con ambos historiales.</p>'};
+  const compare=/compara|(?:quien|que equipo|cual de los dos) (?:tiene|hace|saca|consigue|genera|promedia|marca|recibe) (?:mas|menos)/.test(t);
+  if(!row)row=findRow(compare?t+' del partido':t,e,rows,follow||!specific?prior:last);
+  if(!row)return message('Faltan registros de ese mercado para el jugador o equipo elegido. Consulta las opciones disponibles en Tendencias.');
+  const sameMarket=previous&&previous.key===row.key&&previous.category===row.category;
+  const selection=sameMarket&&previous.side!==row.side&&/^(?:¿?y |el rival|la rival|el otro equipo)/.test(t)?{...prior,id:row.id,price:undefined}:prior;
+  const q=parseSelection(t,e,row,selection);
+  if(compare&&!row.player){
+   const pair=rows.filter(r=>!r.player&&r.key===row.key&&r.category!=='Partido');
+   if(pair.length===2){
+    const logs=pair.map(r=>sample(r.logs,q));
+    if(!row.binary&&!/\d/.test(t)&&logs.every(x=>x.n)){
+     const higher=logs[0].mean>logs[1].mean?0:1;
+     const diff=Math.abs(logs[0].mean-logs[1].mean);
+     return message(pair.map((r,i)=>r.subject+' promedia '+fmt(logs[i].mean)+' en '+logs[i].n+' partidos').join('. ')+'. '+(diff?pair[higher].subject+' supera al rival en '+fmt(diff)+' por partido en '+pair[0].label.toLowerCase()+'.':'Las medias coinciden.'));
     }
-    return recommended(t,e,groups);
+    return {html:pair.map(r=>trendAnswer(e,r,{...q,id:r.id,price:undefined}).html).join('')};
+   }
   }
-  if(/cuotas|casas|lineas disponibles/.test(t)&&!/[0-9]/.test(t)){
-    const fresh=Date.now()-Date.parse(e.captureTime)<120000&&e.state==='pre'&&Date.parse(e.date)>Date.now();
-    const prices=publishedRows(e).filter(r=>(r.archive||fresh)&&(!e.selectedBook||r.book===e.selectedBook));
-    if(!prices.length)return message('Faltan precios publicados para este encuentro.');
-    return {html:prices.slice(0,12).map(r=>'<p>'+esc(r.label)+' · '+esc(r.book)+' '+r.price.toFixed(2)+(r.archive?' (archivo)':'')+'</p>').join('')};
+  const answer=trendAnswer(e,row,q);
+  if(/riesgo|fallar|por que|argument|punto debil|en contra/.test(t)&&answer.q){
+   const data=estimate(e,row,q),recent=data.recents[0],own=data.stats.own,rival=data.stats.rival;
+   const risk=[];
+   if(rival.n&&Math.abs(own.hits/own.n-rival.hits/rival.n)>.2)risk.push('La señal más débil es la discrepancia entre ambos historiales. Se separan por '+fmt(100*Math.abs(own.hits/own.n-rival.hits/rival.n))+' puntos porcentuales.');
+   if(recent.n&&recent.hits/recent.n<own.hits/own.n)risk.push('En la ventana reciente bajó la frecuencia de cumplimiento a '+pct(recent.hits/recent.n)+'.');
+   if(row.player)risk.push('Los minutos y el rol del jugador pueden cambiar. Solo cuentan apariciones con estadísticas.');
+   if(!risk.length)risk.push('Con '+own.n+' observaciones, cambiar un acierto por un fallo mueve la frecuencia en '+fmt(100/own.n)+' puntos. La muestra no controla el nivel de todos los rivales.');
+   answer.html=paragraphNote(risk.join(' '))+answer.html;
   }
-  if(/forma reciente|como llegan|ultimos partidos|historial|racha/.test(t)&&!aliases.some(([,re])=>re.test(t))){
-    const history=e.tennisHistory||groups;
-    return {html:history.map((games,i)=>{
-      const recent=games.slice(0,5);
-      const wins=recent.filter(x=>x.won??(x.a>x.b)).length;
-      const logs=recent.map(x=>x.rival+' '+(x.score??(x.a+'–'+x.b)));
-      return '<p><b>'+esc(e.teams[i].name)+'</b> · '+(logs.length?wins+'/'+logs.length+' victorias. '+esc(logs.join(' · ')):'Sin historial disponible.')+'</p>';
-    }).join('')};
-  }
-  if(!rows.length)return message(e.trendRows?'Faltan antecedentes para este partido. Puedes preguntar por las cuotas o el árbitro.':'Se están consultando los antecedentes del partido.');
-  try{
-    const prior=last||e.trendSelection;
-    const row=findRow(t,e,rows,prior);
-    if(!row)return message('Faltan registros de ese mercado para el jugador o equipo elegido. Consulta las opciones disponibles en Tendencias.');
-    const previous=rows.find(r=>r.id===prior?.id);
-    const useLine=previous&&previous.side!==row.side&&previous.key===row.key&&previous.category===row.category&&
-      /^(?:¿?y |el rival|la rival|el otro equipo)/.test(t);
-    const selection=useLine?{...prior,id:row.id,price:undefined}:prior;
-    return trendAnswer(e,row,parseSelection(t,e,row,selection));
-  }catch(error){return message(error.message)}
+  return answer;
+ }catch(error){return message(error.message)}
 }
-
+const paragraphNote=text=>'<p>'+esc(text)+'</p>';
+const conversations=new Map();
 export function attachChat(node,e){
-  node.className='chat';node.id='match-chat';
-  node.innerHTML='<div class="chat-head"><h3>Pregunta al analista</h3><span>Datos de este encuentro</span></div>'+
-    '<div class="chatlog" role="log" aria-live="polite"></div>'+
-    '<div class="chat-shortcuts"></div><form><input required maxlength="400" aria-label="Pregunta sobre el partido" placeholder="¿Qué cambia si sube la línea?"><button>Enviar</button></form>';
-  let last;
-  const log=node.querySelector('.chatlog'),input=node.querySelector('input'),shortcuts=node.querySelector('.chat-shortcuts');
-  function ask(text,explicit){
-    const answer=respond(text,e,explicit||last);
-    last=answer.q||last;
-    const item=document.createElement('article');
-    item.innerHTML='<div class="asked">'+esc(text)+'</div>'+answer.html;
-    if(answer.q){
-      const view=document.createElement('button');
-      view.type='button';view.textContent='Ver en la gráfica';
-      view.onclick=()=>e.showTrend?.({...answer.q,price:undefined});
-      item.append(view);
-    }
-    log.append(item);
-    while(log.children.length>12)log.firstChild.remove();
-    log.scrollTop=item.offsetTop-log.firstElementChild.offsetTop;
-    suggestions();
+ node.className='chat';node.id='match-chat';
+ const names=e.teams.map(t=>t.name),key=[e.sport,e.id,e.date,...names].join('|');
+ const store=conversations.get(key)||{items:[],last:null};
+ if(conversations.size>=12&&!conversations.has(key))conversations.delete(conversations.keys().next().value);
+ conversations.set(key,store);
+ node.innerHTML='<div class="chat-head"><h3>Chat del partido</h3><button type="button" data-clear>Limpiar chat</button></div>'+
+  '<p class="jc-about">'+esc(names.join(' · '))+'</p><small data-model>Asistente estadístico local</small><button type="button" data-install hidden>Descargar IA del navegador</button>'+
+  '<div class="chatlog" role="log" aria-live="polite"></div><div class="chat-shortcuts"></div><form><input required maxlength="400" autocomplete="off" aria-label="Pregunta sobre el partido" placeholder="Pregunta por un equipo, línea o jugador"><button>Enviar</button></form>'+
+  '<small data-reply role="status"></small><details><summary>Cómo funciona el chat</summary><p>Interpreta preguntas deportivas con un clasificador local y, cuando está disponible, con el modelo de idioma del navegador. Los cálculos usan la ficha del partido. Los datos de una conversación anterior conservan la hora de consulta. Tus preguntas se mantienen en esta pestaña.</p></details>';
+ const log=node.querySelector('.chatlog'),input=node.querySelector('input'),shortcuts=node.querySelector('.chat-shortcuts');
+ const notice=node.querySelector('[data-reply]'),install=node.querySelector('[data-install]'),info=node.querySelector('[data-model]');
+ let model=false,job=null;
+ const updateModel=state=>{
+  model=state==='available';
+  install.hidden=!['downloadable','downloading'].includes(state);
+  info.textContent=model?'IA del navegador y cálculo local':install.hidden?'Análisis local · Pregunta libre sobre esta ficha':'Análisis local · El modelo opcional requiere una descarga grande en el dispositivo.';
+ };
+ modelState().then(updateModel);
+ install.onclick=async()=>{
+  install.disabled=true;
+  try{
+   await installModel(AbortSignal.timeout(300000),n=>{info.textContent='Descargando modelo local · '+n+' %'});
+   updateModel(await modelState());
+  }catch{info.textContent='Sigue disponible el asistente estadístico local.'}
+  finally{install.disabled=false}
+ };
+ function action(parent,label,fn){
+  const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=fn;parent.append(b);
+ }
+ function display({text,answer,time}){
+  const item=document.createElement('article');
+  item.innerHTML='<div class="asked">'+esc(text)+'</div>'+answer.html+'<small class="jc-clock">Consulta · '+esc(new Date(time).toLocaleTimeString('es-BO',{timeZone:'America/La_Paz'}))+' en Bolivia</small>';
+  if(answer.q){
+   action(item,'Ver en la gráfica',()=>e.showTrend?.({...answer.q,price:undefined}));
+   if(e.state==='pre'&&!answer.q.price)action(item,'Añadir al boleto',()=>{
+    const r=e.trendRows?.find(r=>r.id===answer.q.id);
+    if(r&&Date.parse(e.date)>Date.now())e.addTicket(r,answer.q);
+    else notice.textContent='Vuelve a consultar la línea antes de añadirla.';
+   });
+   for(const [i,q] of (answer.alternatives||[]).entries())action(item,'Explicar opción '+(i+2),()=>ask('Explícame la opción '+(i+2),q));
   }
-  function suggestions(){
-    const prompts=['Analiza la gráfica','Forma reciente'];
-    if(last){
-      prompts.push('¿Y en los últimos '+(last.size===5?'10':'5')+'?');
-      if(!e.trendRows?.find(r=>r.id===last.id)?.binary)prompts.push('¿Y si sube la línea?');
-    }
-    if(e.sport==='soccer')prompts.push('Árbitro');
-    if(e.sport!=='tennis'&&e.state==='pre')prompts.push('Recomendación final');
-    shortcuts.replaceChildren(...prompts.map(text=>{
-      const b=document.createElement('button');
-      b.type='button';b.textContent=text;b.onclick=()=>ask(text,text==='Analiza la gráfica'?e.trendSelection:null);
-      return b;
-    }));
+  log.append(item);
+  while(log.children.length>12)log.firstChild.remove();
+  log.scrollTop=item.offsetTop-log.firstElementChild.offsetTop;
+ }
+ function suggestions(){
+  const prompts=['Recomendación final','Comparar equipos','¿Hay errores de cuota?','Analiza la gráfica'];
+  if(e.sport==='tennis')prompts[1]='¿Quién llega mejor?';
+  if(store.last)prompts.push('¿Por qué podría fallar?','¿Y en los últimos '+(store.last.size===5?'10':'5')+'?');
+  else prompts.push('¿Cómo viene '+names[0]+'?');
+  shortcuts.replaceChildren();
+  for(const p of prompts)action(shortcuts,p,()=>ask(p,p==='Analiza la gráfica'?e.trendSelection:null));
+ }
+ async function ask(text,explicit){
+  job?.abort();
+  const task=job=new AbortController();
+  notice.textContent='';
+  const prior=explicit||store.last;
+  let plan;
+  if(model&&!explicit){
+   notice.textContent='Interpretando tu pregunta en el dispositivo…';
+   const timer=setTimeout(()=>task.abort(),7000);
+   try{plan=await planQuestion(text,e,prior,task.signal)}catch{}finally{clearTimeout(timer)}
+   if(task!==job||!node.isConnected)return;
+   notice.textContent='';
   }
-  suggestions();
-  node.querySelector('form').onsubmit=ev=>{
-    ev.preventDefault();
-    const question=input.value.trim();
-    if(!question)return;
-    ask(question,/grafic/.test(norm(question))?e.trendSelection:null);
-    input.value='';
-  };
-  e.askTrend=selection=>{
-    ask('Analiza la gráfica',selection);
-    node.scrollIntoView({block:'start',behavior:'smooth'});
-  };
+  const r=explicit&&e.trendRows?.find(r=>r.id===explicit.id);
+  const answer=r?trendAnswer(e,r,explicit):respond(text,e,prior,plan);
+  if(answer.q)store.last=answer.q;
+  const item={text,answer,time:Date.now()};
+  store.items.push(item);
+  if(store.items.length>12)store.items.shift();
+  display(item);suggestions();
+ }
+ node.querySelector('[data-clear]').onclick=()=>{
+  job?.abort();job=null;store.items=[];store.last=null;log.replaceChildren();notice.textContent='';input.value='';suggestions();input.focus();
+ };
+ for(const item of store.items)display(item);
+ suggestions();
+ node.querySelector('form').onsubmit=ev=>{
+  ev.preventDefault();const text=input.value.trim();
+  if(!text)return;
+  ask(text,/grafic/.test(norm(text))?e.trendSelection:null);input.value='';
+ };
+ e.askTrend=(selection,title)=>{
+  ask(title||'Analiza la gráfica',selection);
+  node.scrollIntoView({block:'start',behavior:'smooth'});
+ };
 }

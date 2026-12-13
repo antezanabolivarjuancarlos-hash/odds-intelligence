@@ -140,7 +140,8 @@ export function quotesFor(e,row,now=Date.now()){
     if(!offer.book||offer.inPlay||offer.suspended||e.selectedBook&&offer.book!==e.selectedBook)return;
     if(!Number.isFinite(line)||!Number.isInteger(line*2)||!Number.isFinite(price)||price<=1)return;
     const time=Date.parse(offer.quoteTime||e.captureTime);
-    const expiry=Math.min(Date.parse(e.date),time+limit,offer.archive?Infinity:captured+120000);
+    const seen=Date.parse(offer.seenAt||e.captureTime);
+    const expiry=Math.min(Date.parse(e.date),time+limit,offer.archive?Infinity:Math.min(captured,seen)+120000);
     if(!(time<=now&&now<expiry)||!offer.archive&&captured>now)return;
     quotes.push({book:offer.book,line,over,price,archive:!!offer.archive,time,expiry});
   }

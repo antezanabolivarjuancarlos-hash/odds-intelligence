@@ -1,4 +1,5 @@
-import {historyMarkets,evaluateTrend,sample,decimal} from './trend-data.mjs';
+import {evidence} from './line-evidence.mjs';
+import {historyMarkets,evaluateTrend,decimal} from './trend-data.mjs';
 import {decodeMarket,eventKey,matchName,priceValue} from './ticket-parse.mjs';
 import {matchMarkets} from './desk-analysis.mjs';
 
@@ -8,24 +9,12 @@ export const signed=n=>Number.isFinite(n)?(n>0?'+':'')+pc(n):'—';
 const adjusted=g=>(g.hits+1)/(g.n+2);
 const avg=a=>a.reduce((x,y)=>x+y,0)/a.length;
 const product=a=>a.reduce((x,y)=>x*y,1);
-const sufficient=g=>g.n>=5;
 function summary(g){return g.hits+' de '+g.n+(g.pushes?' con '+g.pushes+' iguales a la línea':'')}
 export function describe(row,q){
  const subject=row.category==='Partido'?'':(row.player?.name||row.subject)+' · ';
  if(row.binary)return subject+row.label+(q.over?'':' · No');
  if(row.key==='margin'&&q.over)return subject+'Hándicap '+(q.line<0?'+':'')+decimal(-q.line);
  return subject+(q.over?'Más':'Menos')+' de '+decimal(q.line)+' '+row.label.replace(/ del equipo$/,'').toLowerCase();
-}
-function evidence(e,row,q){
- const stats=evaluateTrend(e,row,q);
- const {own,rival}=stats;
- const last=sample(row.logs,{...q,size:5});
- const sides=[own,...(row.compare.length||row.category==='Partido'?[rival]:[])];
- const recents=[last,...(sides.length===2?[sample(row.compare,{...q,size:5})]:[])];
- const samples=[...sides,...recents];
- const ready=sides.every(sufficient)&&recents.every(s=>s.n>=3);
- return {stats,last,sides,recents,ready,good:sides.every(s=>s.n>=8)&&recents.every(s=>s.n>=4),
-  p:ready?avg(sides.map(adjusted)):null,stress:ready?Math.max(.01,Math.min(...samples.map(adjusted))-.05):null};
 }
 function explain(e,row,q,ev){
  const {stats:{own,rival,direct},last}=ev;
@@ -82,12 +71,12 @@ export function assessLeg(leg,e,now=Date.now()){
  const result={...base,p,stress,fair:1/p,good};
  if(!price)return {...result,reason:'Falta una cuota decimal válida. Solo habría margen por encima de '+fmt(1/p)+' según esta muestra.'};
  const implied=1/price,evPct=p*price-1,stressEv=stress*price-1;
- const gap=Math.abs(implied-p)>.25;
+ const gap=Math.abs(implied-p)>=.25;
  const eligible=good&&price>=1.4&&price<=3&&stressEv>=.03&&!gap&&(!row.player||row.player.vipAvailable===true);
  const grade=evPct<=0?'remove':eligible?'keep':'wait';
  const decision=grade==='remove'?'Quitar':eligible?'Mantener en estudio':'Revisar';
  const reason=evPct<=0?'La cuota no compensa la frecuencia estimada. Tendría que superar '+fmt(1/p)+' para cubrir el riesgo según el historial.':
-   gap?'La diferencia frente al precio supera 25 puntos. Revisa primero el mercado, el decimal y las posibles bajas.':
+   gap?'La diferencia frente al precio alcanza o supera 25 puntos. Revisa primero el mercado, el decimal y las posibles bajas.':
    !good?'La muestra es corta o incompleta. El valor positivo depende de pocos partidos.':
    stressEv<.03?'El margen se vuelve frágil al usar el historial más débil. Revisaría la línea antes de incluirla.':
    price<1.4?'La cuota está por debajo de 1,40 y aporta poco al retorno combinado.':

@@ -1,3 +1,4 @@
+import {mountOdds} from './odds-desk.mjs';
 import {extraHistory,moreSoccerStats} from './past-games.mjs';
 import {ticketLookup,tennisSeries} from './ticket-data.mjs';
 import {attachTicket} from './ticket-view.mjs';
@@ -179,8 +180,8 @@ function renderLab(e,series){e.refreshQuery?.(series);periodRows=series;let v=se
  if(e.sport==='soccer'&&e.state==='pre'&&Date.parse(e.date)>Date.now()){const form=document.createElement('div');form.id='local-stats-line';$('total-markets').before(form);form.innerHTML=localLineForm();form.oninput=()=>compareLocal(form,e,detailed,span)}
  const form=document.createElement('div');form.id='recent-form';form.innerHTML=formView(e,series);$('advance').after(form);
  const nav=document.createElement('nav');nav.className='matchnav';nav.setAttribute('aria-label','Secciones del partido');
- const links=[['strong-trends','Tendencias'],['match-chat','Chat'],['market-analysis','Análisis'],['picks','Picks'],...(form.textContent?[['recent-form','Racha']]:[]),...(e.sport==='soccer'?[['total-markets','Mercados']]:[]),['match-context','Contexto'],...(feed(e)?[['field-records','Otra fuente']]:[])];
- nav.innerHTML=links.map(([id,label])=>'<a href="#'+id+'">'+label+'</a>').join('');$('detail').querySelector('.matchnav')?.remove();$('strong-trends').before(nav);$('lab').prepend(forecastNode);
+ const links=[...($('match-odds').hidden?[]:[['match-odds','Cuotas']]),['strong-trends','Tendencias'],['match-chat','Chat'],['market-analysis','Análisis'],['picks','Picks'],...(form.textContent?[['recent-form','Racha']]:[]),...(e.sport==='soccer'?[['total-markets','Mercados']]:[]),['match-context','Contexto'],...(feed(e)?[['field-records','Otra fuente']]:[])];
+ nav.innerHTML=links.map(([id,label])=>'<a href="#'+id+'">'+label+'</a>').join('');$('detail').querySelector('.matchnav')?.remove();$('match-odds').before(nav);$('lab').prepend(forecastNode);
  const dock=document.createElement('div');forecastNode.after(dock);
  const updateStrong=(groups,players=[])=>{drawForecast(groups,players);const viewed=!!dock.querySelector('[data-result]')?.textContent;trendDesk(dock,e,groups,Date.parse(e.captureTime||captured),players,api);if(viewed)dock.querySelector('button')?.click()};
  trendDesk(dock,e,series,Date.parse(e.captureTime||captured),[],api);
@@ -209,11 +210,11 @@ function renderLab(e,series){e.refreshQuery?.(series);periodRows=series;let v=se
 }
 const ticketBoard=()=>({events,selected,fresh,captured,currentDate:$('date').value});
 const addToTicket=attachTicket($('boleto'),ticketBoard,ticketLookup({api,fixtures,histories,board:ticketBoard}));
-async function choose(e,book=''){e={...e};e.captureTime=captured;selected=e;brief=null;let gen=++detailRequest;pick=null;render();
+async function choose(e,book='',force=false){e={...e};e.captureTime=captured;selected=e;brief=null;let gen=++detailRequest;pick=null;render();
  if(e.state==='pre'&&Date.parse(e.date)>Date.now()){$('detail').textContent='Consultando líneas de las casas para este partido…';const key=e.sport==='soccer'&&feedName(e);
-  const [priced,archive]=await Promise.all([houseBoard({...e,offers:fresh&&Date.now()-Date.parse(captured)<120000?(e.boardOffers||e.offers):[]}),key?file(key).catch(()=>null):null]);
+  const [priced,archive]=await Promise.all([houseBoard({...e,offers:!force&&fresh&&Date.now()-Date.parse(captured)<120000?(e.boardOffers||e.offers||[]).map(o=>({...o,seenAt:captured})):[]},[],force),key?file(key).catch(()=>null):null]);
   if(gen!==detailRequest)return;
-  e.boardOffers??=e.offers;e.offers=priced.offers;e.props=priced.props;e.specials=priced.specials;e.regionalStatus=priced.regionalStatus;e.captureTime=new Date().toISOString();e.references=[];
+  e.boardOffers??=e.offers||[];e.offers=priced.offers;e.props=priced.props;e.specials=priced.specials;e.regionalStatus=priced.regionalStatus;e.captureTime=new Date().toISOString();e.references=[];
   if(archive&&Number.isFinite(Date.parse(archive.modified))&&Date.parse(archive.modified)<=Date.now()&&Date.now()-Date.parse(archive.modified)<7*86400000&&Date.parse(e.date)>Date.now()){
    const match=matchRow(archive.rows,e);
    if(match)e.references=board(match).map(o=>({...o,archive:true,quoteTime:archive.modified}));
@@ -222,14 +223,14 @@ async function choose(e,book=''){e={...e};e.captureTime=captured;selected=e;brie
  const allLines=e.state==='pre'&&Date.parse(e.date)>Date.now()?publishedRows(e):[];
  const books=[...new Set(allLines.map(x=>x.book))];
  if(book&&books.includes(book)){e.offers=e.offers.filter(o=>o.book===book);e.props=e.props?.filter(o=>o.book===book)}else book='';e.selectedBook=book;if(book)e.specials=e.specials?.filter(o=>o.book===book);
- const lines=(book?allLines.filter(x=>x.book===book):allLines).sort((a,b)=>Number(b.book.toLowerCase()==='1xbet')-Number(a.book.toLowerCase()==='1xbet')||a.label.localeCompare(b.label,'es')||b.price-a.price);
  const selector=books.length?'<label>Casa de apuestas <select id="pick-house"><option value="">Todas las casas disponibles</option>'+books.map(b=>'<option value="'+esc(b)+'" '+(book===b?'selected':'')+'>'+esc(b)+'</option>').join('')+'</select></label>':'';
 
- $('detail').innerHTML='<div class="hero"><div class="meta">'+esc(e.week?e.league+' · Semana '+e.week:e.league)+' · '+esc(state(e))+'</div>'+e.teams.map(t=>club(t,e)).join('')+'<div class="meta">'+esc(e.venue)+'</div></div><details class="housepanel"><summary>Líneas y cuotas por casa</summary>'+(e.state==='pre'?'<p>'+['1xBet','MetaBet','MiCasino'].map(name=>{const count=allLines.filter(r=>r.book.toLowerCase().replace(/\.com$/,'')===name.toLowerCase());return esc(name)+' · '+(count.length?count.length+' precios'+(count.every(r=>r.archive)?' de archivo':''):'sin precio publicado')}).join(' | ')+'</p>':'')+selector+(lines.length?'<div class="tableScroll"><table><tr><th>Mercado y selección</th><th>Casa</th><th>Cuota</th><th>Fecha y hora en Bolivia</th></tr>'+lines.map(x=>row(x.label,x.book,fmt(x.price),(x.archive?'Archivo · ':x.quoteTime?'Actualizada · ':'Consultada · ')+stampText(x.quoteTime||e.captureTime))).join('')+'</table></div><p>Archivo indica la última publicación de la fuente. Consultada indica cuándo la app recibió un precio sin hora de actualización.</p>':'<p>Sin líneas previas disponibles para este encuentro en las fuentes consultadas.</p>')+(e.state==='pre'&&e.regionalStatus==='unconfigured'?'<p>La conexión regional requiere activación. Se muestran los precios disponibles en las fuentes públicas.</p>':'')+'</details><div id="external"></div><div id="lab">Consultando historial…</div><div id="scouting"></div><div id="box"></div>'+(e.link?'<p><a href="'+esc(e.link)+'" target="_blank" rel="noopener">Ficha original · '+(e.source||(e.external?'TheSportsDB':'ESPN'))+'</a></p>':'');
+ $('detail').innerHTML='<div class="hero"><div class="meta">'+esc(e.week?e.league+' · Semana '+e.week:e.league)+' · '+esc(state(e))+'</div>'+e.teams.map(t=>club(t,e)).join('')+'<div class="meta">'+esc(e.venue)+'</div></div><section id="match-odds"></section><div id="external"></div><div id="lab">Consultando historial…</div><div id="scouting"></div><div id="box"></div>'+(e.link?'<p><a href="'+esc(e.link)+'" target="_blank" rel="noopener">Ficha original · '+(e.source||(e.external?'TheSportsDB':'ESPN'))+'</a></p>':'');
+ mountOdds($('match-odds'),e,selector,()=>choose(e,e.selectedBook,true));
  if($('pick-house'))$('pick-house').onchange=ev=>choose({...e,offers:e.boardOffers||e.offers},ev.target.value);
  const trends=document.createElement('section'),chat=document.createElement('section');
  e.trendRows=undefined;e.trendSelection=null;e.analysisSeries=undefined;e.analysisPlayers=[];
- $('detail').querySelector('.hero').after(trends,chat);
+ $('match-odds').after(trends,chat);
  e.addTicket=(row,choice)=>addToTicket(e,row,choice);
  e.updateTrends=attachTrends(trends,e);
  attachChat(chat,e);
@@ -238,7 +239,8 @@ async function choose(e,book=''){e={...e};e.captureTime=captured;selected=e;brie
   nav.className='matchnav';
   nav.setAttribute('aria-label','Secciones del partido');
   nav.innerHTML='<a href="#strong-trends">Tendencias</a><a href="#match-chat">Chat</a><a href="#lab">Resultados</a>';
-  trends.before(nav);
+  if(!$('match-odds').hidden)nav.insertAdjacentHTML('afterbegin','<a href="#match-odds">Cuotas</a>');
+  $('match-odds').before(nav);
   const node=$('lab');
   const score=e.teams.every(t=>/^\d+$/.test(String(t.score)))&&e.state!=='pre'?'<h3>Marcador de sets</h3><p>'+e.teams.map(t=>esc(t.name)+' <b>'+esc(t.score)+'</b>').join(' · ')+'</p>':'';
   const sets=e.teams.map(t=>t.sets||[]);

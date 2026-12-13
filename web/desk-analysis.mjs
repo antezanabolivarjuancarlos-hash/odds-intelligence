@@ -20,7 +20,7 @@ export function matchMarkets(e,groups,players=[],now=Date.now()){
  const current=e.offers||[];
  for(const o of [...current,...(e.references||[])]){
   if(o.suspended||o.inPlay)continue;
-  if(!o.archive&&now-Date.parse(e.captureTime)>120000)continue;
+  if(!o.archive&&!(now>=Date.parse(e.captureTime)&&now-Date.parse(o.seenAt||e.captureTime)<120000))continue;
   const time=o.quoteTime||e.captureTime;
   const hasCurrent=(fn)=>o.archive&&current.some(v=>v.book===o.book&&fn(v));
   const total=o.totalMarket;

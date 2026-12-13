@@ -65,6 +65,17 @@ export function decodeMarket(e,rows,text,link,event=''){
  if(!t)throw Error('Falta la selección. Indica el mercado y su línea.');
  if(/\b(anotador|marcador exacto|asiatic[oa]|clasifica|prorroga|penal(?:es|tis)?|sin empate|draw no bet|dnb|mitad final|descanso final|primer gol|primero en|especial|empate no valido|constructor|combinad[oa]|cuarto|periodo|tarjetas(?! (?:amarilla|roja)))\b/.test(t))throw Error('Esta modalidad tiene reglas propias. No la sustituí por un mercado parecido.');
  const [home,away]=e.teams;
+ const numbered=t.match(/^total (?:del )?(?:equipo )?([12]) (?=\d)/);
+ if(numbered){
+  const rivals=event.split(vs);
+  if(rivals.length!==2)throw Error('Indica el nombre del equipo para ese total individual.');
+  const target=rivals[Number(numbered[1])-1],other=rivals[2-Number(numbered[1])];
+  const forward=nameScore(target,home)+nameScore(other,away),reverse=nameScore(target,away)+nameScore(other,home);
+  if(forward===reverse)throw Error('Comprueba el orden de los equipos para este total.');
+  t=t.replace(numbered[0],strip((forward>reverse?home:away).name)+' ');
+ }
+ t=t.replace(/\b(mayor|superior) (?:a|que)\b/g,'mas de').replace(/\b(menor|inferior) (?:a|que)\b/g,'menos de')
+  .replace(/\b(doble oportunidad|doble posibilidad) (?:1 x|x 2)\b/g,x=>x.replace(/1 x/,'1x').replace(/x 2/,'x2'));
  const code=t.replace(/^(?:doble (?:oportunidad|posibilidad)|ganador(?: del partido)?|gana|resultado)\s*/,'').trim();
  if(/^(1|2|x|1x|x2|12|2x|x1|local|visitante|empate)$/.test(code)){
   const draw=code==='x'||code==='empate'||code==='12',dbl=code.includes('x')&&code.length===2;

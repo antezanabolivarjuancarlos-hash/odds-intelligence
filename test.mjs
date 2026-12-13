@@ -622,3 +622,115 @@ console.log('Tendencias y chat · datos parciales, rivales, cuotas, cambios de l
  assert.equal(queried,0);assert.equal(answer[0].p,undefined);assert.match(answer[0].reason,/pendiente/);
  console.log('Lectura por zona · orden visual, columnas, cuotas sueltas, importe, duplicados y confirmación comprobados.');
 }
+{
+ const {readOffer,fromFeed}=await import('./web/feed-odds.mjs');
+ const {houseBoard,pregameOffers,publishedRows}=await import('./web/house.mjs');
+ const {priceGroups,rowForTarget}=await import('./web/odds-desk.mjs');
+ const {historyMarkets,quotesFor}=await import('./web/trend-data.mjs');
+ const {respond}=await import('./web/chat.mjs');
+ const {classify,modelState}=await import('./web/match-assistant.mjs');
+ const {evidence,valuation}=await import('./web/line-evidence.mjs');
+ const {assessLeg}=await import('./web/ticket-model.mjs');
+ const now=Date.now(),iso=dt=>new Date(now+dt).toISOString();
+ const event={id:'88101',event:'88101',slug:'esp.1',date:iso(7200000),captureTime:iso(0),state:'pre',sport:'soccer',teams:[{name:'Barcelona',short:'BAR'},{name:'Valencia',short:'VAL'}],offers:[]};
+ const offer={provider:{name:'A'},homeTeamOdds:{moneyLine:-200,spreadOdds:-110},drawOdds:{moneyLine:320},awayTeamOdds:{moneyLine:400,spreadOdds:110},spread:-1.5,overUnder:2.5,overOdds:-110,underOdds:100};
+ assert.equal(fromFeed({decimal:'1.74'}),1.74);
+ assert.equal(fromFeed({american:'−125'}),1.8);
+ assert.equal(fromFeed(0),null);assert.equal(fromFeed('2.00'),null);
+ const first=readOffer(offer,'soccer');
+ assert.deepEqual(first.prices,[1.5,4.2,5]);
+ assert.equal(first.handicap.line,-1.5);
+ assert.equal(first.totalMarket.line,2.5);
+ assert.equal(readOffer({...offer,suspended:true},'soccer'),null);
+ assert.equal(readOffer({...offer,provider:{name:'A - Live Odds'}},'soccer'),null);
+ const close=(line,odds)=>({close:{line,odds}});
+ const nba={provider:{name:'B'},total:{over:close('o233.5','-115'),under:close('u233.5','-105')},pointSpread:{home:close('-2.5','-116'),away:close('+2.5','-104')}};
+ assert.equal(readOffer(nba,'basketball').handicap.line,-2.5);
+ assert.equal(readOffer(nba,'basketball').totalMarket.line,233.5);
+ assert.equal(readOffer({...nba,total:{...nba.total,under:close('u234.5','-108')}},'basketball').totalMarket,null);
+ assert.equal(readOffer({...nba,pointSpread:{...nba.pointSpread,away:close('3.5','-108')}},'basketball').handicap,null);
+ const specials=[['A',1.74],['B',1.78],['C',1.95]].map(([book,p])=>({book,key:'corners',side:0,line:4.5,prices:[p,1.79],quoteTime:iso(-10000)}));
+ const e={...event,offers:pregameOffers(event,[offer]),specials};
+ e.analysisSeries=[0,1].map(i=>Array.from({length:10},(_,k)=>({date:iso(-(k+1)*86400000),rival:'Rival',a:2-i,b:i+1,home:k%2===0,forTeam:{corners:i?3:k<7?7:4},totals:{corners:i?9:10}})));
+ const rows=e.trendRows=historyMarkets(e,e.analysisSeries);
+ const alert=priceGroups(e,now).find(g=>g.alert);
+ assert.equal(alert.book,'C');assert.equal(alert.target.line,4.5);assert.equal(alert.median,1.76);
+ const row=rowForTarget(rows,alert.target);
+ assert.equal(row.id,'Equipo-0-corners');
+ assert.ok(!priceGroups({...e,selectedBook:'C'},now).some(x=>x.alert));
+ for(const change of [{side:1},{side:-1},{line:5.5},{key:'shots'},{quoteTime:iso(-1200000)},{quoteTime:iso(10000)},{book:'A.com'},{suspended:true}]){
+  assert.ok(!priceGroups({...e,specials:[...specials.slice(0,2),{...specials[2],...change}]},now).some(x=>x.alert),JSON.stringify(change));
+ }
+ assert.equal(priceGroups(e,now+120000).length,0);
+ assert.equal(priceGroups({...e,state:'in'},now).length,0);
+ const old={...e,offers:e.offers.map(o=>({...o,seenAt:iso(-121000)})),specials:[]};
+ assert.equal(priceGroups(old,now).length,0);assert.equal(quotesFor(old,rows[0],now).length,0);
+ const archive=priceGroups({...e,offers:[],specials:[],references:e.offers.map(o=>({...o,archive:true,quoteTime:iso(-86400000)}))},now);
+ assert.ok(archive.length&&archive.every(g=>g.archive&&!g.alert));
+ const fakePrice={...e,specials:[{...specials[0],quoteTime:'invalid'}]};
+ assert.equal(publishedRows(fakePrice).some(x=>x.target.key==='corners'),false);
+ const q=respond('¿El Barcelona supera los 4 córners?',e);
+ assert.equal(q.q.line,4.5);assert.match(q.html,/C · 1.95/);
+ assert.match(q.html,/Cuota justa/);assert.match(q.html,/Valor esperado/);
+ const v=valuation(e,row,q.q,evidence(e,row,q.q));
+ const leg=assessLeg({market:'Barcelona más de 4.5 córners',link:q.q,price:1.95},e);
+ assert.equal(leg.p,v.p);assert.equal(leg.ev,v.expected);
+ const follow=respond('¿Y si sube a 2,10?',e,q.q);
+ assert.equal(follow.q.price,2.10);assert.equal(follow.q.line,4.5);
+ assert.equal(respond('¿Barcelona más de 4,5 córners a 1,90?',e).q.price,1.9);
+ assert.equal(respond('¿Cuántos córners saca de local Barcelona?',e).q.venue,'home');
+ assert.equal(respond('¿Qué le conviene al Barcelona para clasificar?',e).q,undefined);
+ assert.match(respond('¿Qué equipo saca más córners?',e).html,/promedia/);
+ assert.match(respond('¿Hay errores de cuota?',e).html,/desajuste/);
+ assert.match(respond('¿Quién llega mejor?',e).html,/victorias/);
+ assert.match(respond('¿Por qué podría fallar?',e,q.q).html,/La señal|observaciones|ventana reciente/);
+ assert.match(respond('¿Cuál es la recomendación final?',e).html,/Cuota justa/);
+ assert.equal(respond('¿Y si cambia la línea a 5,5?',e,follow.q).q.price,undefined);
+ assert.equal(respond('¿Y el rival?',e,q.q).q.id,'Equipo-1-corners');
+ assert.equal(classify('qué tal anda jugando de visitante'),'form');
+ assert.equal(classify('cómo quedaron entre sí'),'heads');
+ assert.equal(await modelState(),'unavailable');
+ const original=globalThis.fetch;
+ const previousWindow=globalThis.window;
+ try{
+  globalThis.window={};
+  const sent=[];
+  globalThis.fetch=async url=>{
+   sent.push(url);
+   if(url.startsWith('/'))return Response.json({}, {status:503});
+   if(url.includes('/scoreboard?'))return Response.json({events:[{id:event.event,competitions:[{id:event.id,status:{type:{state:'pre'}},odds:[offer]}]}]});
+   if(url.includes('/summary?'))return Response.json({header:{competitions:[{id:'another'}]},pickcenter:[{...offer,provider:{name:'Otro partido'}}]});
+   if(url.includes('/odds?'))return Response.json({items:[{$ref:'https://example.invalid/odds/123'}]});
+   return Response.json({...offer,provider:{name:'Respaldo'}});
+  };
+  const result=await houseBoard(event,[],true);
+  assert.deepEqual([...new Set(result.offers.map(o=>o.book))],['A','Respaldo']);
+  assert.ok(!sent.some(u=>u.includes('example.invalid')));
+ }finally{globalThis.fetch=original;if(previousWindow)globalThis.window=previousWindow;else delete globalThis.window}
+ console.log('Chat y precios · contexto, valor, comparación, caducidad, importación y respaldo verificados.');
+}
+{
+ const {inspectTicket,parseTicket}=await import('./web/ticket-layout.mjs');
+ const {textBands,restoreBands}=await import('./web/ticket-bands.mjs');
+ const {decodeMarket}=await import('./web/ticket-parse.mjs');
+ const game={sport:'soccer',teams:[{name:'Barcelona'},{name:'Valencia'}]};
+ const twoRows=[0,1].map(side=>({category:'Equipo',key:'goals',label:'Goles del equipo',id:'side'+side,side,subject:game.teams[side].name}));
+ assert.equal(decodeMarket(game,twoRows,'Total 1 (1,5) Más de',null,'Valencia - Barcelona').q.id,'side1');
+ const wrapped=parseTicket('Barcelona\nvs\nValencia\n1X2. 1   1,45');
+ assert.equal(wrapped.legs[0].price,'1.45');assert.equal(wrapped.legs[0].event,'Barcelona vs Valencia');
+ const glued=inspectTicket('Barcelona - Valencia\nMás de 2.51.85');
+ assert.equal(glued.legs[0].price,'1.85');assert.equal(glued.legs[0].market,'Más de 2.5');
+ assert.ok(glued.legs[0].issues.length);
+ const above=inspectTicket('Barcelona - Valencia\nTotal de goles 2,5\nMás de 2,5 x1,85');
+ assert.equal(above.legs.length,1);assert.equal(above.legs[0].price,'1.85');
+ assert.equal(above.legs[0].market,'Total de goles Más de 2,5');
+ const mixed=inspectTicket(['Barcelona - Valencia','Más de 2.5 1.85','Menos de 4.5 1.66','Getafe - Girona'].map((text,i)=>({text,gap:i===2?3:.5,x0:0,x1:.9,y0:i*.2,y1:i*.2+.05})));
+ assert.equal(mixed.order,'cards');assert.deepEqual(mixed.legs.map(l=>[l.event,l.price]),[['Barcelona - Valencia','1.85'],['Getafe - Girona','1.66']]);
+ const badTotal=inspectTicket('Barcelona - Valencia\nMás de 2.5 1.85\nGetafe - Girona\nMenos de 4.5 1.66\nCuota total 6.80');
+ assert.ok(badTotal.legs.every(l=>l.issues.some(i=>i.includes('producto'))));
+ const counts=Array(75).fill(0);counts.fill(30,8,18);counts.fill(99,25,27);counts.fill(45,40,60);
+ assert.deepEqual(textBands(counts,100),[{y:8,h:10},{y:40,h:20}]);
+ const tsv=[5,1,1,1,1,1,30,24,40,20,92,'1.85'].join('\t');
+ assert.deepEqual(restoreBands(tsv,[{left:5,offset:10,top:20,bottom:100,scale:2,y:200}]).split('\t').slice(6,10),['15','202','20','10']);
+ console.log('Escáner · tarjetas mixtas, renglones, asociar cifras y validar el producto comprobados.');
+}
