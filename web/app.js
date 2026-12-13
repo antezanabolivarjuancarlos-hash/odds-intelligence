@@ -1,4 +1,5 @@
-import {mountOdds} from './odds-desk.mjs';
+import {recordPrices} from './quote-history.mjs';
+import {mountOdds,priceGroups} from './odds-desk.mjs';
 import {extraHistory,moreSoccerStats} from './past-games.mjs';
 import {ticketLookup,tennisSeries} from './ticket-data.mjs';
 import {attachTicket} from './ticket-view.mjs';
@@ -221,6 +222,7 @@ async function choose(e,book='',force=false){e={...e};e.captureTime=captured;sel
   }
  }
  const allLines=e.state==='pre'&&Date.parse(e.date)>Date.now()?publishedRows(e):[];
+ recordPrices(e,priceGroups({...e,selectedBook:''}));
  const books=[...new Set(allLines.map(x=>x.book))];
  if(book&&books.includes(book)){e.offers=e.offers.filter(o=>o.book===book);e.props=e.props?.filter(o=>o.book===book)}else book='';e.selectedBook=book;if(book)e.specials=e.specials?.filter(o=>o.book===book);
  const selector=books.length?'<label>Casa de apuestas <select id="pick-house"><option value="">Todas las casas disponibles</option>'+books.map(b=>'<option value="'+esc(b)+'" '+(book===b?'selected':'')+'>'+esc(b)+'</option>').join('')+'</select></label>':'';

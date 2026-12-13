@@ -1,3 +1,4 @@
+import {publishedRows} from './house.mjs';
 import {markets} from './totals.mjs';
 import {day} from './model.mjs';
 
@@ -133,38 +134,27 @@ export function historyMarkets(e,groups,players=[]) {
 }
 
 export function quotesFor(e,row,now=Date.now()){
-  const quotes=[];
-  if(e.state!=='pre'||!(Date.parse(e.date)>now))return quotes;
+  if(e.state!=='pre'||e.timePending||!(Date.parse(e.date)>now))return [];
   const captured=Date.parse(e.captureTime);
-  function add(offer,line,over,price,limit){
-    if(!offer.book||offer.inPlay||offer.suspended||e.selectedBook&&offer.book!==e.selectedBook)return;
-    if(!Number.isFinite(line)||!Number.isInteger(line*2)||!Number.isFinite(price)||price<=1)return;
-    const time=Date.parse(offer.quoteTime||e.captureTime);
-    const seen=Date.parse(offer.seenAt||e.captureTime);
-    const expiry=Math.min(Date.parse(e.date),time+limit,offer.archive?Infinity:Math.min(captured,seen)+120000);
-    if(!(time<=now&&now<expiry)||!offer.archive&&captured>now)return;
-    quotes.push({book:offer.book,line,over,price,archive:!!offer.archive,time,expiry});
-  }
-  for(const o of [...(e.offers||[]),...(e.references||[])]){
-    const ttl=(o.archive?7:1)*86400000;
-    if(row.key==='win'||row.key==='draw'){
-      const i=row.key==='draw'?1:row.side===1&&e.sport==='soccer'?2:row.side;
-      add(o,.5,true,o.prices?.[i],ttl);
-    }
-    if(row.key==='margin'&&o.handicap){
-      add(o,row.side===0?-o.handicap.line:o.handicap.line,true,o.handicap.prices[row.side],ttl);
-    }
-    if(row.category==='Partido'&&row.key===(e.sport==='soccer'?'goals':'points')&&o.totalMarket){
-      o.totalMarket.prices.forEach((p,i)=>add(o,o.totalMarket.line,i===0,p,ttl));
-    }
-  }
-  const offers=row.player?e.props:e.specials;
-  for(const o of offers||[]){
-    if(!o.quoteTime)continue;
-    if(row.player){
-      if(o.stat!==row.key||cleanName(o.player)!==cleanName(row.player.name))continue;
-    }else if(o.key!==row.key||o.side!==(row.category==='Partido'?-1:row.side))continue;
-    o.prices.forEach((p,i)=>add(o,o.line,i===0,p,3600000));
+  const side=row.category==='Partido'?-1:row.side;
+  const name=cleanName(row.player?.name);
+  if(row.player&&(!name||e.trendRows?.some(other=>other.id!==row.id&&other.key===row.key&&other.player&&cleanName(other.player.name)===name)))return [];
+  // Use one canonical list for the chart, the chat and the odds panel.
+  // Discard unrelated markets early when building the full player table.
+  const general=!row.player&&['win','draw','margin','points','goals'].includes(row.key);
+  const feed={teams:e.teams,sport:e.sport,captureTime:e.captureTime,
+    offers:general?e.offers:[],references:general?e.references:[],
+    props:row.player?e.props?.filter(o=>o.stat===row.key&&cleanName(o.player)===name):[],
+    specials:row.player?[]:e.specials?.filter(o=>o.key===row.key&&o.side===side)};
+  const quotes=[];
+  for(const o of publishedRows(feed,now)){
+    const {key,line,over,player}=o.target;
+    if(key!==row.key||!Number.isInteger(line*2)||e.selectedBook&&o.book!==e.selectedBook)continue;
+    if(row.player?cleanName(player)!==name:o.target.side!==side)continue;
+    const time=Date.parse(o.quoteTime||e.captureTime),seen=Date.parse(o.seenAt||e.captureTime);
+    const expiry=Math.min(Date.parse(e.date),o.validUntil,o.archive?Infinity:Math.min(captured,seen)+120000);
+    if(!(time<=now&&now<expiry)||!o.archive&&!(captured<=now&&seen<=now))continue;
+    quotes.push({book:o.book,line,over,price:o.price,archive:o.archive,time,expiry});
   }
   return quotes.sort((a,b)=>Number(a.archive)-Number(b.archive)||b.price-a.price);
 }

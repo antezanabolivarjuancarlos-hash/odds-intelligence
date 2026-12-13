@@ -38,7 +38,7 @@ export function numbers(e,row,q,ev){
   '<details><summary>Riesgo y cálculo del valor</summary>'+paragraph(soft+low+' En ese escenario, un margen del 3 % requeriría cuota '+ceil(1.03/stress)+'.')+
   paragraph('El valor esperado por unidad es la estimación por la cuota menos uno. No es la probabilidad de ganar. Fuentes del historial · '+sources.join(' · ')+'.')+'</details>';
 }
-export function opportunities(e,rows,t,side,answer){
+export function opportunities(e,rows,t,side,answer,onlyPlayers=false){
  const max=Number(t.match(/\b([123])\s*(?:picks?|recomendaciones|opciones|pronosticos)/)?.[1]||3);
  if(e.state!=='pre'||!(Date.parse(e.date)>Date.now())||e.timePending)return {html:paragraph('La comparación de valor requiere precios previos al inicio. Puedes preguntarme por el historial o consultar el apartado En vivo.')};
  const candidates=[],ids=new Set();
@@ -59,7 +59,7 @@ export function opportunities(e,rows,t,side,answer){
  // No book for this fixture. Offer testable hypotheses separately from priced picks.
  if(!candidates.length){
   for(const r of rows){
-   if(r.player||r.category==='Partido'&&r.side!==0||!['win','both','goals','points','corners','shots','games','sets','totalYards','reb','target'].includes(r.key))continue;
+   if(onlyPlayers?(!r.player||r.key==='min'):r.player||r.category==='Partido'&&r.side!==0||!['win','both','goals','points','corners','shots','games','sets','totalYards','reb','target'].includes(r.key))continue;
    const q=initialSelection(e,r);
    add(r,{...q,over:true},null);
   }
@@ -71,8 +71,9 @@ export function opportunities(e,rows,t,side,answer){
  if(!ranked.length)return {html:paragraph('Sin muestras suficientes para proponer una línea de este partido. Consulta las cuotas y las bajas o espera a que termine la carga de datos.')};
  const main=ranked[0],{row,q}=main;
  let html=paragraph(!main.g?'Solo referencias estadísticas. Falta un precio comparable para recomendar una selección.':main.v.eligible?'Esta es la selección con mejor respaldo entre las líneas revisadas.':'Ninguna opción supera todos los filtros. Esta es la primera que revisaría.');
- html+=answer(e,row,q).html;
+ const primary=answer(e,row,q);
+ html+=primary.html;
  if(ranked.length>1)html+='<h4>Otras líneas para comparar</h4>'+ranked.slice(1).map(({row,q,g,v,ev})=>paragraph(
   (g?g.label+' · '+g.book+' '+quote(g.price):row.subject+' · '+selectionText(row,q))+' · '+ev.stats.own.hits+'/'+ev.stats.own.n+' aciertos. Estimación '+pc(v.p)+', cuota justa '+quote(1/v.p)+(g?', valor esperado '+signed(v.expected)+'. '+(v.eligible?'Valor estimado.':'En observación.'):' sin precio confirmado.'))).join('');
- return {html,q,alternatives:ranked.slice(1).map(x=>x.q)};
+ return {html,q,source:primary.source,alternatives:ranked.slice(1).map(x=>x.q)};
 }

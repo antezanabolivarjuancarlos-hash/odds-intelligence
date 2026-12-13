@@ -1,3 +1,4 @@
+import {changes,priceHistory} from './quote-history.mjs';
 import {publishedRows,bookKey} from './house.mjs';
 import {escapeText as esc,cleanName} from './trend-data.mjs';
 const stamp=time=>new Date(time).toLocaleString('es-BO',{timeZone:'America/La_Paz',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
@@ -62,7 +63,9 @@ export function mountOdds(node,e,selector,refresh){
   }
   const summary=active.length?active.length+' selecciones · '+books.size+(books.size===1?' casa':' casas')+' · Se muestra el mejor precio de cada línea.':
     'Sin cuotas recientes para este partido.'+(archive.length?' El archivo sirve como referencia.':' Vuelve a consultar cerca del inicio.');
-  body.innerHTML='<p>'+summary+'</p>'+visible.map(x=>x.line).join('')+(more.length?'<details class="jc-more"><summary>Ver '+more.length+' selecciones más</summary>'+more.map(x=>x.line).join('')+'</details>':'')+
+  const moves=changes(e);
+  const history=active.length?'<details class="jc-ticker"><summary>Movimiento de cuotas'+(moves.items.length?' · '+moves.items.length+(moves.items.length===1?' cambio':' cambios'):'')+'</summary>'+priceHistory(e)+'</details>':'';
+  body.innerHTML=history+'<p>'+summary+'</p>'+visible.map(x=>x.line).join('')+(more.length?'<details class="jc-more"><summary>Ver '+more.length+' selecciones más</summary>'+more.map(x=>x.line).join('')+'</details>':'')+
    (list.length?'<details><summary>Cómo se comparan los precios</summary><p>«Exige» es 1 dividido por la cuota, antes de comisiones o devoluciones. Se contrasta la misma selección y línea. Un aviso requiere un precio al menos 5 % por encima de la mediana de otras dos casas o más, con horas próximas. La consulta puede diferir de la actualización de la casa. Un desajuste puede deberse a un cambio de precio o de reglas.</p></details>':'');
   if(Number.isFinite(Date.parse(e.captureTime))&&Date.now()-Date.parse(e.captureTime)>=120000)status.textContent='La consulta venció. Actualiza las cuotas para comprobarlas.';
  }

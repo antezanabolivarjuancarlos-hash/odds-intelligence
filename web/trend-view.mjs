@@ -253,6 +253,6 @@ export function attachTrends(node,e){
       choice=initialSelection(e,priced||primary||rows[0]);
     }
     shortlist=streaks(e,rows);
-    draw();
+    draw();e.chatUpdated?.();
   };
 }

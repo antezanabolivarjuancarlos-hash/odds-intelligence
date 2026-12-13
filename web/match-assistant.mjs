@@ -4,6 +4,12 @@ import {priceGroups,labelPrice,discrepancy,priceTime} from './odds-desk.mjs';
 // Local nearest-neighbour classifier. TF-IDF over words and character n-grams
 // tolerates misspellings without downloading a model or sending the conversation.
 const examples={
+ change:['compara las dos rachas','está mejorando últimamente','cómo cambió el rendimiento','viene en subida o en bajada','el equipo va a más o a menos','se mantiene la tendencia','evolución de la racha','cómo ha variado su ritmo'],
+ detail:['ver los resultados uno por uno','enséñame cada partido de la muestra','en cuáles falló','cuándo se cumplió','contra quiénes falló','quiero comprobar los registros','enséñame el desglose por rival','cómo se reparten los aciertos'],
+ compareLines:['contrasta las líneas','quiero otra línea','dame un umbral alternativo','qué cambia al pedir más','hay una línea más sencilla','compara dos umbrales','compara líneas'],
+ movement:['qué cuotas se movieron','cambios de precio','qué pasó con las cuotas','cómo ha variado el precio','subieron las cuotas','qué cuotas bajaron','evolución de precios'],
+ players:['qué jugadores tienen estadísticas','recomiéndame jugadores','apuestas de jugadores','qué jugador elegirías','mejores props','muestra los jugadores disponibles','qué opciones individuales hay'],
+ explain:['cómo calculas el valor esperado','qué significa ese valor esperado','explica la cuota justa','cuál es el precio mínimo','cuál es el punto de equilibrio','cuánto tiene que pagar para que valga la pena','explica el porcentaje exigido','cómo cambia con un fallo más'],
  form:['Cómo viene el equipo','Qué tal anda de visitante','cómo llegan a este duelo','racha de los últimos partidos','cómo le fue jugando en su cancha','cuántos partidos ha ganado','forma reciente','rendimiento en casa','últimos resultados','estado de forma'],
  compare:['cuál de los dos llega mejor','compara ambos equipos','quién es más fuerte','qué equipo tiene ventaja','cuál llega en mejor forma','quién es favorito','quién juega mejor','diferencias entre los dos','quién tiene mejor defensa','cuál tiene mejor ataque'],
  preview:['análisis del encuentro','dame una previa','háblame del equipo','qué puedo esperar del partido','qué sabes de este equipo','qué opinas de este cruce','puntos fuertes y débiles','dame un dato interesante','qué destaca hoy','haz un resumen del partido','cómo ves al equipo'],
@@ -60,16 +66,21 @@ const opts={expectedInputs:[{type:'text',languages:['es']}],expectedOutputs:[{ty
 export async function modelState(){
  try{return await globalThis.LanguageModel?.availability?.(opts)||'unavailable'}catch{return 'unavailable'}
 }
-export async function planQuestion(text,e,prior,signal){
+export async function planQuestion(text,e,prior,signal,history=[],options=[]){
  const intents=[...Object.keys(examples),'unknown'];
  const rows=e.trendRows||[];
  const keys=[...new Set(rows.map(r=>r.key))];
  const description=keys.map(k=>[k,rows.find(r=>r.key===k)?.label]);
  const schema={type:'object',properties:{intent:{type:'string',enum:intents},key:{type:'string',enum:['',...keys]},subject:{type:'string',enum:['primero','segundo','total','anterior','ninguno']}},required:['intent','key','subject'],additionalProperties:false};
- const instruction='Interpreta la pregunta sobre el partido. Devuelve JSON. No inventes datos. Clasifica la intención con estas frases de ejemplo '+JSON.stringify(Object.fromEntries(Object.entries(examples).map(([k,v])=>[k,v.slice(0,3)])))+'. Para una estadística concreta usa market y su clave. Si no corresponde, usa unknown y clave vacía. Indica el sujeto del análisis. Usa anterior solo en preguntas de seguimiento.';
+ const instruction='Interpreta la pregunta sobre el partido. Devuelve JSON. No inventes datos. Clasifica la intención con estas frases de ejemplo '+JSON.stringify(Object.fromEntries(Object.entries(examples).map(([k,v])=>[k,v.slice(0,3)])))+'. Para una estadística concreta usa market y su clave. Si no corresponde, usa unknown y clave vacía. Indica el sujeto del análisis. Usa anterior solo en preguntas de seguimiento. Resuelve referencias con el historial de este encuentro. Usa compareLines para alternativas de un mismo mercado, movement para cambios de cuotas y detail para pedir partidos de la muestra. Nunca calcules cuotas ni generes una recomendación.';
  const session=await globalThis.LanguageModel.create({...opts,signal,initialPrompts:[{role:'system',content:instruction}]});
  try{
-  const context={equipos:e.teams.map(t=>t.name),mercados:description,anterior:rows.find(r=>r.id===prior?.id)?.label,pregunta:text};
+  const identify=q=>{
+   const r=rows.find(row=>row.id===q?.id);
+   return r?{nombre:r.category==='Partido'?'partido':r.subject,mercado:r.label,linea:q.line,mas:q.over,sede:q.venue}:null;
+  };
+  const context={deporte:e.sport,equipos:e.teams.map(t=>t.name),mercados:description,anterior:identify(prior),
+    opciones:options.slice(0,3).map(identify),preguntas:history.slice(-2).map(item=>item.text.slice(0,260)),pregunta:text};
   const result=JSON.parse(await session.prompt(JSON.stringify(context),{signal,responseConstraint:schema}));
   if(!intents.includes(result.intent)||!schema.properties.subject.enum.includes(result.subject)||result.key&&!keys.includes(result.key))return null;
   return result;
@@ -87,7 +98,7 @@ const avg=(g,key)=>g.reduce((v,x)=>v+x[key],0)/g.length;
 export function contextAnswer(topic,t,e,side=-1){
  const b=e.analysisBrief||{},teams=e.teams;
  const selected=side<0?[0,1]:[side];
- if(topic==='help')return note('Puedo comparar a '+teams[0].name+' y '+teams[1].name+', revisar una línea, ver bajas y explicar el riesgo. Pregunta por un jugador o escribe «¿qué cuota sería justa?» después de elegir un mercado.');
+ if(topic==='help')return note('Puedo comparar a '+teams[0].name+' y '+teams[1].name+', revisar una línea, ver bajas y explicar el riesgo. Puedes comparar dos líneas, preguntar «¿cuándo falló?» o «¿qué cuota necesito?» y abrir cada partido de la muestra. En «Elegir un mercado» puedes ver los jugadores con datos.');
  if(topic==='referee')return note([e.assignment?.ref||b.refs?.join(', ')||e.previewInfo?.ref||'La designación aún no aparece en las fuentes de este partido.',e.assignment?.source||b.refSource].filter(Boolean).join(' · '));
  if(topic==='lineup'){
   const news=(b.injuries||[]).filter(i=>side<0||!i.team||i.team===teams[side].name).map(x=>[x.name,x.status,x.source].filter(Boolean).join(' · '));
@@ -142,7 +153,9 @@ export function contextAnswer(topic,t,e,side=-1){
   html+=paragraph(diff?teams[diff>0?0:1].name+' lleva ventaja en frecuencia de victorias por '+(Math.abs(diff)*100).toFixed(1)+' puntos porcentuales.':'Ambos ganaron la misma proporción de su muestra.');
   if(!tennis){
    const attack=avg(series[0],'a')-avg(series[1],'a'),defense=avg(series[0],'b')-avg(series[1],'b');
-   if(attack)html+=paragraph(teams[attack>0?0:1].name+' produce más en ataque en estos partidos.'+(defense?' '+teams[defense<0?0:1].name+' concede menos en defensa.':''));
+   const attackLine=attack?teams[attack>0?0:1].name+' produce más en ataque en estos partidos.':'La producción ofensiva media coincide.';
+   const defenseLine=defense?teams[defense<0?0:1].name+' concede menos en defensa.':'Ambos conceden el mismo promedio.';
+   html+=paragraph(attackLine+' '+defenseLine);
   }
   html+=paragraph('Estas frecuencias dependen del nivel de los rivales y la sede. No equivalen a la probabilidad del duelo actual.');
  }

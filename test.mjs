@@ -442,6 +442,12 @@ import {sportsEvents,unionRows} from './web/globalboard.mjs';
   assert.equal(quotesFor(game,row,now+121000).length,0);
   const first=respond('¿Queta llega al menos a 8 puntos?',game);
   assert.match(first.html,/9\/10/);assert.equal(first.q.line,7.5);
+  const shot=respond('Queta más de 7,5 o 9,5 puntos',game);
+  assert.deepEqual(shot.options.map(x=>[x.id,x.line]),[[row.id,7.5],[row.id,9.5]]);
+  assert.equal(respond('¿Y sus rebotes?',game,first.q).q.id,rows.find(x=>x.key==='reb').id);
+  assert.equal(respond('¿Qué jugadores me recomiendas?',game).q.id,row.id);
+  assert.match(respond('¿Cuándo falló?',game,first.q).html,/Ver los fallos · 1/);
+  assert.equal(quotesFor({...game,trendRows:[...rows,{...row,id:'otro-jugador-con-mismo-nombre'}]},row).length,0);
   const raised=respond('¿Y si sube la línea?',game,first.q);
   assert.match(raised.html,/8\/10/);assert.match(raised.html,/Valor pendiente/);
   const five=respond('¿Y en los últimos 5?',game,raised.q);
@@ -468,6 +474,8 @@ import {sportsEvents,unionRows} from './web/globalboard.mjs';
   assert.match(respond('¿Y la rival?',e,aces.q).html,/Ana Perez/);
   const r=e.trendRows.find(r=>r.key==='games');
   assert.equal(evaluateTrend(e,r,initialSelection(e,r)).own.mean,22);
+  assert.deepEqual(respond('Más de 20,5 o 22,5 juegos del partido',e).options.map(x=>x.line),[20.5,22.5]);
+  assert.match(respond('Compara líneas',e,aces.q).html,/Sin estimación/);
   const old={id:1,start:Date.parse('2026-11-01')/1000,teams:[{id:1,name:'Ana'},{id:2,name:'Eva'}],
     scores:[{current:2,period1:6,period2:7},{current:0,period1:4,period2:5}]};
   const past=previousRows(e,'sofa','2',[old,old,{...old,id:2,start:Date.parse(e.date)/1000},{...old,id:3,detail:'Retired'}]);
@@ -489,6 +497,9 @@ import {sportsEvents,unionRows} from './web/globalboard.mjs';
   e.trendRows=historyMarkets(e,[[g],[]],[{name:qb.name,team:'LA',logs:[{...qb,rival:'NE'}]}]);
   assert.match(respond('Jones más de 260 yardas de pase',e).html,/1\/1/);
   assert.ok(e.trendRows.some(r=>r.key==='half'&&r.side===0));
+  const choices=respond('Jones más de 260,5 yardas de pase o más de 275,5',e);
+  assert.deepEqual(choices.options.map(x=>x.line),[260.5,275.5]);
+  assert.match(choices.html,/Sin estimación/);
 }
 console.log('Tendencias y chat · datos parciales, rivales, cuotas, cambios de línea y cuatro deportes verificados.');
 
@@ -734,3 +745,98 @@ console.log('Tendencias y chat · datos parciales, rivales, cuotas, cambios de l
  assert.deepEqual(restoreBands(tsv,[{left:5,offset:10,top:20,bottom:100,scale:2,y:200}]).split('\t').slice(6,10),['15','202','20','10']);
  console.log('Escáner · tarjetas mixtas, renglones, asociar cifras y validar el producto comprobados.');
 }
+{
+ const {changes,recordPrices,priceHistory}=await import('./web/quote-history.mjs');
+ const {optionQueries}=await import('./web/dialogue.mjs');
+ const {quotesFor}=await import('./web/trend-data.mjs');
+ const {priceGroups}=await import('./web/odds-desk.mjs');
+ const {formChange}=await import('./web/chat-insights.mjs');
+ const {planQuestion}=await import('./web/match-assistant.mjs');
+ const {respond}=await import('./web/chat.mjs'); const {historyMarkets,initialSelection}=await import('./web/trend-data.mjs');
+ const now=Date.now(),e={state:'pre',id:'11',sport:'soccer',teams:[{name:'Barcelona'},{name:'Valencia'}],date:new Date(now+86400000).toISOString(),captureTime:new Date(now).toISOString(),offers:[{book:'Pruebas',prices:[1.45,3.1,5.7],totalMarket:{line:2.5,prices:[1.65,2.1]}}],specials:[4.5,5.5].map((line,i)=>({key:'corners',line,side:0,book:'Ejemplo',prices:[1.65+i*.4,2.05-i*.4],quoteTime:new Date(now).toISOString()}))};
+ e.analysisSeries=[0,1].map(side=>Array.from({length:10},(_,i)=>({home:!!(i%2),rival:'Equipo '+i,a:side?1:i%4,b:side?i%4:1,forTeam:{corners:side?4:i%6+3,yellow:2},totals:{corners:10,yellow:3}})))
+ e.trendRows=historyMarkets(e,e.analysisSeries);e.trendSelection=initialSelection(e,e.trendRows.find(r=>r.key==='goals'&&r.category==='Partido'));
+ const a=respond('Barça más de 4,5 córners',e);
+
+ const ask=(s,q=a.q,options)=>respond(s,e,q,null,options);
+ const pair=ask('¿Qué conviene más, Barcelona +4,5 córners a 1,70 o +5,5 a 2,05?');
+ const options=optionQueries(pair);
+ assert.deepEqual(options.map(q=>[q.id,q.line,q.over,q.price]),[['Equipo-0-corners',4.5,true,1.7],['Equipo-0-corners',5.5,true,2.05]]);
+ assert.match(pair.html,/Valor esperado/);assert.match(pair.html,/Tu escenario/);
+ assert.equal(ask('¿Y la segunda?',a.q,options).q.line,5.5);
+ const partial=ask('¿Qué riesgo tiene la segunda?',a.q,options);
+ assert.equal(partial.q.line,5.5);assert.equal(partial.q.price,2.05);
+ assert.equal(ask('Explícame la opción 3',a.q,options).q,undefined);
+ assert.match(ask('¿Y la segunda?').html,/Primero compara/);
+ assert.match(ask('¿Cuál de las dos recomendarías?',a.q,options).html,/Comparación de líneas/);
+ assert.deepEqual(ask('Compara 4,5 y 5,5').options.map(x=>x.line),[4.5,5.5]);
+ assert.deepEqual(ask('Barça 4,5 vs 5,5 córners').options.map(x=>x.line),[4.5,5.5]);
+ assert.deepEqual(ask('¿En casa vs de visitante?').options.map(x=>x.venue),['home','away']);
+ assert.deepEqual(ask('Más de 4,5 o menos de 5,5 córners de Barcelona').options.map(x=>x.over),[true,false]);
+ assert.deepEqual(ask('Barcelona más de 2,5 goles y Valencia gana').options.map(x=>x.id),['Equipo-0-goals','Equipo-1-win']);
+ assert.match(ask('Barcelona más de 2,5 goles y Valencia gana').html,/por separado/);
+ assert.match(ask('Barcelona más de 4,5 córners y hay lesionados').html,/Contexto del encuentro/);
+ assert.equal(ask('¿Y si le bajo un córner?',options[0]).q.price,undefined);
+ assert.equal(ask('¿Y si le bajo un córner?',options[0]).q.line,3.5);
+ assert.equal(ask('¿Y si bajo un gol?').q,undefined);
+ const money=ask('¿Y si la cuota sube de 1,70 a 1,90?');
+ assert.deepEqual(money.options.map(x=>x.price),[1.70,1.90]);
+ assert.match(money.html,/probabilidad estimada se mantiene/);
+ assert.equal(ask('¿Si baja a 1,9?').q.price,1.9);
+ assert.equal(ask('¿Con 6?',a.q).q.line,5.5);
+ assert.equal(ask('Barcelona puede superar 5 córners').q.line,5.5);
+ assert.equal(ask('¿Y el Valencia?').q.id,'Equipo-1-corners');
+ assert.equal(ask('¿En los últimos cinco?').q.size,5);
+ assert.match(ask('¿Cuándo falló?').html,/Ver los fallos · 4/);
+ assert.match(ask('Muéstrame los aciertos').html,/Ver los aciertos · 6/);
+ assert.match(ask('¿Qué cuota necesito?').html,/acierto.*fallo/);
+ assert.match(ask('¿Qué es el valor esperado?').html,/por unidad/);
+ assert.match(ask('Messi más de 2,5 goles').html,/No encuentro/);
+ assert.match(ask('Picks de jugadores').html,/No hay estadísticas individuales/);
+ assert.equal(ask('Barcelona gana al descanso').q,undefined);
+ assert.equal(ask('Barcelona más de 2,5 tarjetas').clarify.length,2);
+ assert.equal(ask(ask('Barcelona más de 2,5 tarjetas').clarify[0].question).q.id,'Equipo-0-yellow');
+ assert.match(ask('¿Quién es el árbitro y hay bajas?').html,/designación.*bajas/);
+ const row=e.trendRows.find(r=>r.id===a.q.id);
+ const logs=[5,5,null,5,5,2,null,5,1,1].map((value,i)=>({value,rival:'<b>x</b>'}));
+ const comp=formChange(e,{...row,logs},a.q);
+ assert.equal(comp.change,.75);
+ assert.match(comp.html,/4\/4/);assert.match(comp.html,/1\/4/);
+ assert.match(comp.html,/&lt;b&gt;x/);
+ assert.equal(formChange(e,{...row,logs:logs.slice(0,7)},a.q).change,null);
+ assert.match(ask('5 vs 5').html,/Cinco anteriores/);
+ const iso=delta=>new Date(now+delta).toISOString();
+ const snap=(delta,price,variation={})=>({...e,captureTime:iso(delta),offers:[],specials:[{...e.specials[0],prices:[price,1.7],quoteTime:iso(delta),...variation}]});
+ const first=snap(-50000,1.7),next=snap(-10000,1.85);
+ const record=game=>recordPrices(game,priceGroups(game,now),now);
+ record(first);assert.match(priceHistory(first,now),/Primera lectura/);
+ record(next);record(next);
+ const move=changes(next,now);
+ assert.equal(move.items.length,1);assert.equal(move.items[0].before,1.7);assert.equal(move.items[0].price,1.85);
+ assert.ok(Math.abs(move.items[0].delta-100*(1/1.85-1/1.7))<1e-9);
+ assert.match(respond('¿Qué cuotas se movieron?',next).html,/1,70 → 1,85/);
+ assert.equal(changes({...next,selectedBook:'Otra'},now).items.length,0);
+ assert.equal(changes({...next,state:'in'},now).items.length,0);
+ assert.equal(changes(next,now+120000).items.length,0);
+ const movedLine=snap(-5000,1.6,{line:6.5});
+ record(movedLine);assert.equal(changes(movedLine,now).items.length,0);
+ const movedBook=snap(-3000,1.95,{line:6.5,book:'Otra'});
+ record(movedBook);assert.equal(changes(movedBook,now).items.length,0);
+ for(const change of [{isSuspended:true},{prices:[1.5,1.7,1.9]},{seenAt:iso(1000)},{suspended:true},{quoteTime:iso(-3600001)}]){
+  const bad=snap(-5000,1.8,change);
+  assert.equal(quotesFor(bad,row,now).length,0);
+  assert.equal(priceGroups(bad,now).length,0);
+ }
+ assert.equal(quotesFor({...e,timePending:true},row,now).length,0);
+ const win=e.trendRows.find(x=>x.key==='win');
+ assert.equal(quotesFor({...e,offers:[{book:'Casa',prices:[1.55,2.1]}]},win,now).length,0);
+ const old=globalThis.LanguageModel;
+ let payload,destroyed=false;
+ try{
+  globalThis.LanguageModel={create:async()=>({prompt:async t=>{payload=JSON.parse(t);return '{"intent":"compareLines","key":"corners","subject":"anterior"}'},destroy:()=>{destroyed=true}})};
+  const plan=await planQuestion('¿Otra línea?',e,a.q,new AbortController().signal,[{text:'Barça'}],options);
+  assert.equal(plan.intent,'compareLines');assert.equal(payload.anterior.linea,4.5);assert.equal(payload.opciones.length,2);
+  assert.deepEqual(payload.preguntas,['Barça']);assert.ok(destroyed);
+ }finally{if(old===undefined)delete globalThis.LanguageModel;else globalThis.LanguageModel=old}
+}
+console.log('Chat del partido · preguntas dobles, seguimiento, precios, sedes, muestras y modelo local verificados.');
