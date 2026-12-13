@@ -69,3 +69,15 @@ El asistente estadístico interpreta preguntas en español en el dispositivo. En
 ## Pruebas del proyecto
 
 Con Node.js 22 o posterior, ejecuta `node test.mjs` para comprobar las funciones de análisis y `node build.mjs` para generar la aplicación.
+
+## Picks VIP por jornada
+
+1. Elige la fecha en horario de Bolivia. La vista inicial reúne fútbol, NBA, tenis y NFL. Puedes filtrar por deporte, competición, tipo de mercado y estado. Al actualizar se conservan los filtros disponibles.
+2. La primera tanda revisa hasta 24 partidos por iniciar. Las tarjetas aparecen mientras se reciben los datos. Se presentan hasta seis a la vez y una por encuentro. Usa **Ver más selecciones** o **Analizar más partidos** para ampliar la revisión.
+3. **Valor estimado** exige una línea exacta con cuota reciente desde 1,40 y un resultado positivo al multiplicar la estimación por esa cuota y restar uno. Las diferencias de al menos 25 puntos porcentuales respecto a la probabilidad implícita se dejan en revisión. Las líneas de jugadores necesitan datos adicionales de disponibilidad.
+4. **En seguimiento** muestra una referencia estadística sin precio vigente. La cuota objetivo es el primer precio de dos decimales por encima del equilibrio, con un mínimo de 1,40. **En revisión** indica que la comparación requiere más datos, más comprobaciones o un precio mejor.
+5. En **Ver argumento y riesgos** puedes contrastar los últimos cinco partidos, el registro ante rivales, el último fallo y un escenario prudente. **Gráfica y chat** abre la selección exacta y permite cambiar la línea. **Fuentes y cobertura** indica qué consultas se completaron.
+
+El análisis usa hasta diez antecedentes por serie. Cada serie necesita al menos cinco datos válidos, con tres observaciones entre los últimos cinco. La frecuencia ajustada se calcula sumando un acierto y un fallo al historial. Cuando hay dos series comparables, se promedian sus frecuencias ajustadas. Las muestras más cortas se muestran solo como historial. El cálculo prudente toma la menor frecuencia ajustada entre las series completas y recientes y descuenta cinco puntos porcentuales.
+
+Las cuotas caducan al iniciar el partido o al agotarse su vigencia. Usa **Actualizar** para pedir nuevos precios. El historial, los precios de archivo y las estimaciones estadísticas no garantizan resultados ni confirman que una casa ofrezca hoy el mismo mercado.

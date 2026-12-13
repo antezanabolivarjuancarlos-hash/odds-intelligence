@@ -28,7 +28,7 @@ export function mergeGames(main,extra){
  }
  return rows.sort((a,b)=>b.date.localeCompare(a.date)).slice(0,30);
 }
-export async function leagueHistory(e){
+export async function leagueHistory(e,onSample){
  if(!codes[e.slug])return [[],[]];
  const d=new Date(e.date),year=d.getUTCFullYear()-(d.getUTCMonth()<6?1:0);
  const [base,division]=e.slug.split('.');
@@ -37,6 +37,7 @@ export async function leagueHistory(e){
   let csv=[],open=[];
   try{csv=(await file('season/'+prefix+short+'/'+codes[e.slug])).rows}catch{}
   const groups=e.teams.map((_,i)=>csvGames(csv,e,i));
+  if(y===year&&groups.some(g=>g.length))onSample?.(groups);
   if(groups.some(g=>g.length<15)&&country[base]&&Number(division)<=2){
    try{open=await openFile(y+'-'+short+'/'+country[base]+'.'+division)}catch{}
    for(const [i,t] of e.teams.entries()){
@@ -49,5 +50,6 @@ export async function leagueHistory(e){
  }
  const now=await season(year);
  if(now.every(g=>g.length>=15))return now;
+ if(now.some(g=>g.length))onSample?.(now);
  const prev=await season(year-1);return now.map((g,i)=>mergeGames(g,prev[i]));
 }

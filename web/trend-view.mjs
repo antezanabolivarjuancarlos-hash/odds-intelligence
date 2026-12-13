@@ -143,7 +143,7 @@ function streaks(e,rows){
   return matches.sort((a,b)=>Number(!!b.price)-Number(!!a.price)||b.hits-a.hits);
 }
 export function attachTrends(node,e){
-  node.id='strong-trends';
+  node.id=e.vipView?'vip-chart':'strong-trends';
   node.innerHTML='<p role="status">Preparando el historial del encuentro…</p>';
   let rows=[],choice,previous,expiry,shortlist=[],userSelected=false;
   function choose(row,changes={}){
@@ -250,7 +250,7 @@ export function attachTrends(node,e){
       const basic=e.sport==='soccer'?'goals':e.sport==='tennis'?'sets':'points';
       const primary=rows.find(r=>r.category==='Partido'&&r.key===basic);
       const priced=rows.find(r=>!r.binary&&!r.player?.flag&&r.logs.length>=5&&quotesFor(e,r).some(q=>!q.archive&&q.price>=1.4));
-      choice=initialSelection(e,priced||primary||rows[0]);
+      choice=rows.some(r=>r.id===e.vipView?.id)?{...e.vipView}:initialSelection(e,priced||primary||rows[0]);
     }
     shortlist=streaks(e,rows);
     draw();e.chatUpdated?.();

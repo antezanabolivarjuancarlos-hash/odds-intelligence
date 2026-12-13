@@ -48,8 +48,9 @@ export function unionRows(main,extra){
 const pending=new Map(),lastComplete=new Map();
 export function worldwide(date,catalog,api,progress){
  const current=pending.get(date);
- if(current&&(current.busy||Date.now()-current.at<30000)){if(progress)current.listeners.add(progress);return current.promise}
+ if(current&&(current.busy||Date.now()-current.at<30000)){if(progress&&current.busy){current.listeners.add(progress);if(current.latest)progress(current.latest)}return current.promise}
  const listeners=new Set(progress?[progress]:[]),main=[],extra=[],failed=[];let good=0,checked=0,source='consultando',extraSource='consultando',fotmob='consultando',openliga='consultando',any=false;
+ const rescue=new Set(['esp.1','eng.1','ger.1','ita.1','fra.1','uefa.champions','bol.1']);
  const unique=[...new Set(catalog.map(c=>c.slug))],chunks=Math.ceil(unique.length/10);
  function snapshot(){
   const rows=unionRows(main,extra),old=lastComplete.get(date);
@@ -60,14 +61,24 @@ export function worldwide(date,catalog,api,progress){
   }
   return {rows,missing:[],coverage:rows.length+' encuentros · '+good+'/'+unique.length+' competiciones ESPN respondieron · TheSportsDB '+source+' · Sofascore '+extraSource+' · FotMob '+fotmob+' · OpenLigaDB '+openliga+(failed.length?' · '+failed.length+' ligas sin respuesta':''),failed:[...failed]};
  }
- function notify(){const d=snapshot();for(const cb of listeners)cb(d)}
+ function notify(){const d=snapshot();const state=pending.get(date);if(state?.listeners===listeners)state.latest=d;for(const cb of listeners)cb(d)}
  async function read(path){const r=await fetch(path,{signal:AbortSignal.timeout(17000)});if(!r.ok)throw Error();return r.json()}
  async function batch(i){const slugs=unique.slice(i*10,i*10+10);
   try{const a=await read('/api/league-scan/'+date+'/'+i);
    for(const x of a.groups){if(x.error){failed.push(x.slug);continue}good++;any=true;main.push(...normalize(x,'soccer',x.slug,catalog,date))}
-  }catch{failed.push(...slugs)}checked++;if(checked%2===0||checked===chunks)notify();
+   }catch{failed.push(...slugs)}checked++;if(checked%2===0||checked===chunks)notify();
+  // The individual endpoint also has a browser fallback when the grouped request fails.
+  for(const slug of slugs.filter(slug=>rescue.has(slug)&&failed.includes(slug))){
+   const task=api('sports/soccer/'+slug+'/scoreboard?dates='+boardRange(date)+'&limit=1000',45000).then(d=>{
+    if(!Array.isArray(d?.events))return;
+    main.push(...normalize(d,'soccer',slug,catalog,date));
+    const idx=failed.indexOf(slug);if(idx>=0)failed.splice(idx,1);
+    good++;any=true;notify();
+   }).catch(()=>{});
+   recoveries.push(task);
+  }
  }
- let next=0;
+ let next=0;const recoveries=[];
  const promise=Promise.all([
   api('sports/soccer/all/scoreboard?dates='+boardRange(date)+'&limit=1000').then(d=>{if(Array.isArray(d.events)){any=true;main.push(...normalize(d,'soccer','all',catalog,date));notify()}}).catch(()=>{}),
   Promise.allSettled([date,addDays(date,1)].map(async d=>sportsEvents((await read('/api/world-events/'+d)).events,date))).then(results=>{const ok=results.filter(x=>x.status==='fulfilled');source=ok.length===2?'consultada':ok.length?'parcial':'sin respuesta';for(const x of ok){any=true;extra.push(...x.value)}notify()}),
@@ -76,6 +87,6 @@ export function worldwide(date,catalog,api,progress){
   read('/api/openliga-round').then(d=>{const rows=openMatches(d.events,date);extra.push(...rows);any=true;openliga=rows.length+' partidos'+(d.partial?' (parcial)':'')}).catch(()=>{openliga='sin respuesta'}).finally(notify),
   api('sports/soccer/all/scoreboard?dates='+date.replaceAll('-','')+'&limit=1000').then(d=>{if(Array.isArray(d.events)){main.push(...normalize(d,'soccer','all',catalog,date));any=true;notify()}}).catch(()=>{}),
   ...Array.from({length:4},async()=>{while(next<chunks)await batch(next++)})
- ]).then(()=>{if(!any)throw Error('Sin fuentes');const result=snapshot();lastComplete.set(date,{at:Date.now(),rows:result.rows});if(lastComplete.size>6)lastComplete.delete(lastComplete.keys().next().value);return result}).finally(()=>{listeners.clear();const hit=pending.get(date);if(hit?.promise===promise){hit.busy=false;hit.at=Date.now()}});
+ ]).then(()=>Promise.allSettled(recoveries)).then(()=>{if(!any)throw Error('Sin fuentes');const result=snapshot();lastComplete.set(date,{at:Date.now(),rows:result.rows});if(lastComplete.size>6)lastComplete.delete(lastComplete.keys().next().value);return result}).finally(()=>{listeners.clear();const hit=pending.get(date);if(hit?.promise===promise){hit.busy=false;hit.at=Date.now()}});
  pending.set(date,{at:Date.now(),promise,listeners,busy:true});if(pending.size>6)pending.delete(pending.keys().next().value);return promise;
 }

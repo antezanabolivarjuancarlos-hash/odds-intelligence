@@ -66,6 +66,8 @@ export function historyMarkets(e,groups,players=[]) {
   const rows=[];
   const soccer=e.sport==='soccer',basket=e.sport==='basketball',tennis=e.sport==='tennis';
   const scoreKey=soccer?'goals':'points';
+  const result=fn=>g=>Number.isFinite(g.a)&&Number.isFinite(g.b)?fn(g):undefined;
+  const tennisWin=(g,opponent)=>[true,false,0,1].includes(g.won)?Number(opponent?!g.won:g.won):undefined;
   for (const [side,t] of e.teams.entries()) {
     const games=groups[side]||[],opponent=groups[1-side]||[];
     function add(category,key,label,read,against,lines=[],binary=false) {
@@ -81,7 +83,7 @@ export function historyMarkets(e,groups,players=[]) {
       total('sets','Sets totales',g=>g.sets);
       total('games','Juegos totales',g=>g.games);
       total('tieBreak','Hay tie-break',g=>g.tieBreak,[],true);
-      add('Tenista','win','Victoria',g=>Number(g.won),g=>Number(!g.won),[],true);
+      add('Tenista','win','Victoria',g=>tennisWin(g,false),g=>tennisWin(g,true),[],true);
       const opposite={setsWon:'setsLost',setsLost:'setsWon',gamesWon:'gamesLost',gamesLost:'gamesWon'};
       for(const [key,label] of Object.entries(tennisStats)){
         const against=opposite[key]?g=>g[opposite[key]]:null;
@@ -89,23 +91,23 @@ export function historyMarkets(e,groups,players=[]) {
       }
       continue;
     }
-    add('Equipo','win','Victoria',g=>Number(g.a>g.b),g=>Number(g.b>g.a),[.5],true);
-    add('Equipo','margin','Margen de victoria',g=>g.a-g.b,g=>g.b-g.a);
+    add('Equipo','win','Victoria',result(g=>Number(g.a>g.b)),result(g=>Number(g.b>g.a)),[.5],true);
+    add('Equipo','margin','Margen de victoria',result(g=>g.a-g.b),result(g=>g.b-g.a));
     add('Equipo',scoreKey,soccer?'Goles del equipo':'Puntos del equipo',g=>g.a,g=>g.b,
       soccer?[.5,1.5,2.5]:basket?[99.5,109.5,119.5]:[16.5,20.5,24.5]);
     add('Equipo','conceded',soccer?'Goles recibidos':'Puntos recibidos',g=>g.b,g=>g.a);
     if(soccer){
-      total('draw','Empate',g=>Number(g.a===g.b),[],true);
-      add('Equipo','unbeaten','Gana o empata',g=>Number(g.a>=g.b),g=>Number(g.b>=g.a),[],true);
-      add('Equipo','clean','Portería a cero',g=>Number(g.b===0),g=>Number(g.a===0),[],true);
+      total('draw','Empate',result(g=>Number(g.a===g.b)),[],true);
+      add('Equipo','unbeaten','Gana o empata',result(g=>Number(g.a>=g.b)),result(g=>Number(g.b>=g.a)),[],true);
+      add('Equipo','clean','Portería a cero',result(g=>Number(g.b===0)),result(g=>Number(g.a===0)),[],true);
       for(const [key,label,lines] of markets){
-        const read=key==='goals'?g=>g.a+g.b:key==='both'?g=>Number(g.a>0&&g.b>0):g=>totalValue(g,key);
+        const read=key==='goals'?result(g=>g.a+g.b):key==='both'?result(g=>Number(g.a>0&&g.b>0)):g=>totalValue(g,key);
         total(key,label,read,lines,key==='both');
         if(soccerTeam[key]||key==='second')add('Equipo',key,label+' del equipo',g=>ownValue(g,key),g=>allowedValue(g,key),soccerTeam[key]);
       }
     }else{
       const published=(e.offers||[]).map(o=>o.totalMarket?.line).filter(l=>l%1===.5);
-      total('points','Puntos totales',g=>g.a+g.b,[...new Set([...published,...(basket?[209.5,219.5,229.5]:[37.5,43.5,49.5])])]);
+      total('points','Puntos totales',result(g=>g.a+g.b),[...new Set([...published,...(basket?[209.5,219.5,229.5]:[37.5,43.5,49.5])])]);
     }
     const metrics=soccer?soccerExtras:basket?basketballStats:nflTeamStats;
     for(const [key,label] of Object.entries(metrics)){

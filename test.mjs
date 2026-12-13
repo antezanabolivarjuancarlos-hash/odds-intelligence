@@ -156,7 +156,9 @@ import {parseMarket,describe,queryReport} from './web/query.mjs';
  series[1][0].totals={};assert.ok(queryReport(e,q,series,null).includes('Evidencia incompleta'));
 }
 
-import {playing as stillPlaying,fraction,liveLines,vipLines} from './web/desks.mjs';
+import {playing as stillPlaying,fraction,liveLines} from './web/desks.mjs';
+import {screen as vipScreen,selectPicks as selectVip} from './web/vip-engine.mjs';
+const valued=(event,series,players)=>vipScreen(event,series,players).candidates.filter(x=>x.tier==='value');
 {
  const e={sport:'soccer',teams:[{name:'Galatasaray',score:'1'},{name:'Rizespor',score:'0'}],offers:[],state:'in',detail:"42'",displayClock:"42'"};
  assert.equal(parseMarket('tu crees q el Galatasaray haga ocho tiros al arco hoy?',e).line,7.5);
@@ -169,7 +171,7 @@ import {playing as stillPlaying,fraction,liveLines,vipLines} from './web/desks.m
  const p=lines[0],offer={book:'Example',inPlay:false,totalMarket:{line:p.line,prices:[4,4]}};
  assert.ok(liveLines({...e,offers:[offer]},g).every(p=>!p.value));
  assert.ok(liveLines({...e,offers:[{...offer,inPlay:true}]},g).some(p=>p.value));
- assert.equal(vipLines(e,g).length,0);
+ assert.equal(vipScreen(e,g).candidates.length,0);
 }
 
 import {sportsEvents,unionRows} from './web/globalboard.mjs';
@@ -184,14 +186,14 @@ import {sportsEvents,unionRows} from './web/globalboard.mjs';
 
 {
  const {shortlist}=await import('./web/individual.mjs');
- const {vipLines}=await import('./web/desks.mjs');
  const event={sport:'soccer',state:'pre',date:new Date(Date.now()+86400000).toISOString(),teams:[{name:'Local'},{name:'Visita'}],offers:[]};
  const groups=[0,1].map(side=>Array.from({length:10},()=>({a:side?1:3,b:side?3:1})));
  const signals=shortlist(event,groups);
- if(signals.length<2||new Set(signals.map(x=>x.label)).size!==signals.length||vipLines(event,groups).length)throw Error('Seguimiento sin cuotas');
- const withPrices={...event,offers:['A','B','C'].map((book,i)=>({book,prices:[i?1.45:1.55,5.5,8],totalMarket:{line:2.5,prices:[i?1.46:1.55,2.6]}}))};
- const vip=vipLines(withPrices,groups);
- if(vip.length!==2||!vip.every(x=>x.alert&&x.book==='A'))throw Error('Dos picks con precios comparables: '+JSON.stringify(vip.map(x=>[x.choice,x.ev,x.alert,x.book])));
+ if(signals.length<2||new Set(signals.map(x=>x.label)).size!==signals.length||valued(event,groups).length)throw Error('Seguimiento sin cuotas');
+ const withPrices={...event,captureTime:new Date().toISOString(),offers:['A','B','C'].map((book,i)=>({book,prices:[i?1.45:1.55,5.5,8],totalMarket:{line:2.5,prices:[i?1.46:1.55,2.6]}}))};
+ const history=groups.map(g=>[...g.slice(0,9),{a:0,b:0}]);
+ const vip=valued(withPrices,history);
+ if(vip.length!==2||!vip.every(x=>x.book.alert&&x.book.book==='A'))throw Error('Dos picks con precios comparables: '+JSON.stringify(vip.map(x=>[x.choice,x.v.expected,x.book.alert,x.book.book])));
  if(shortlist(event,groups.map(g=>g.slice(1))).length)throw Error('Historial incompleto');
 }
 
@@ -278,21 +280,20 @@ import {sportsEvents,unionRows} from './web/globalboard.mjs';
 }
 {
  const {currentOffers}=await import('./web/house.mjs');
- const {topVip}=await import('./web/desks.mjs');
  const now=Date.now(),event={sport:'soccer',offers:[]},price={provider:{name:'Casa'},isLive:true,lastUpdated:new Date(now).toISOString(),overUnder:2.5,overOdds:120,underOdds:-145};
  assert.equal(currentOffers(event,[price],now)[0].totalMarket.prices[0],2.2);
  assert.equal(currentOffers(event,[{...price,isLive:false},{...price,isSuspended:true},price],now+90001).length,0);
- const row=(id,adjusted,price)=>({p:{e:{id,sport:'soccer',date:new Date(now+3600000).toISOString()},adjusted,price}});
- assert.deepEqual(topVip([row('a',.1,1.85),row('b',.15,1.75),row('a',.16,1.8),row('c',.2,1.39)]).map(x=>x.p.e.id),['a','b']);
 }
+
 {
- const {vipLines,topVip,watchLine}=await import('./web/desks.mjs');
- const e={id:'m',sport:'soccer',state:'pre',date:new Date(Date.now()+86400000).toISOString(),teams:[{name:'Local'},{name:'Visita'}],offers:[{book:'Casa',prices:[1.55,5.5,8],totalMarket:{line:2.5,prices:[1.55,2.6]}}]};
+ const e={id:'m',sport:'soccer',state:'pre',date:new Date(Date.now()+86400000).toISOString(),captureTime:new Date().toISOString(),teams:[{name:'Local'},{name:'Visita'}],offers:[{book:'Casa',prices:[1.50,5.5,8],totalMarket:{line:2.5,prices:[1.50,2.6]}}]};
  const groups=[0,1].map(side=>Array.from({length:8},()=>({a:side?1:3,b:side?3:1})));
- const picks=vipLines(e,groups);assert.ok(picks.length);assert.deepEqual(picks[0].counts,[8,8]);
- assert.equal(vipLines(e,groups.map(s=>s.slice(1))).length,0);
- const pending=watchLine({...e,offers:[]},groups.map(s=>[...s,...s.slice(0,2)]));assert.ok(pending?.pending&&pending.floor>=1.40);
- const ranked=topVip([{p:{...pending,e:{...e,id:'other'}}},{p:picks[0]}]);assert.equal(ranked[0].p,picks[0]);assert.equal(ranked.length,2);
+ const picks=valued(e,groups);assert.ok(picks.length);assert.deepEqual(picks[0].ev.sides.map(s=>s.n),[8,8]);
+ assert.ok(valued(e,groups.map(s=>s.slice(1))).length);
+ assert.equal(valued(e,groups.map(s=>s.slice(0,4))).length,0);
+ const other={...e,id:'other',teams:[{name:'Otro'},{name:'Rival'}],offers:[]};
+ const pending=vipScreen(other,groups).candidates.find(p=>p.tier==='watch');assert.ok(pending?.minimum>=1.40);
+ const ranked=selectVip([pending,...picks]);assert.equal(ranked[0],picks[0]);assert.equal(ranked.length,2);
 }
 
 {
@@ -840,3 +841,108 @@ console.log('Tendencias y chat · datos parciales, rivales, cuotas, cambios de l
  }finally{if(old===undefined)delete globalThis.LanguageModel;else globalThis.LanguageModel=old}
 }
 console.log('Chat del partido · preguntas dobles, seguimiento, precios, sedes, muestras y modelo local verificados.');
+{
+ // Simulated, deterministic inputs only. No network access or saved selections.
+ const {cardText}=await import('./web/vip-card.mjs');
+ const {nbaPrevious}=await import('./web/vip-data.mjs');
+ const {day}=await import('./web/model.mjs');
+ const {createScan,limitTime}=await import('./web/vip-scan.mjs');
+ const now=Date.now(),stamp=(delta=0)=>new Date(now+delta).toISOString();
+ const each=fn=>Array.from({length:6},(_,i)=>({...fn(i),date:stamp(-(i+1)*86400000),rival:'Rival '+i}));
+ const event={id:'42',sport:'soccer',slug:'esp.1',state:'pre',league:'Liga prueba',date:stamp(3600000),captureTime:stamp(),
+  teams:[{name:'Local'},{name:'Visita'}],offers:[{book:'Casa',prices:[1.9,3.2,4.5],source:'Prueba'}]};
+ const series=[0,1].map(s=>each(i=>({a:s?1:i<4?2:0,b:s?i<4?2:0:1,
+  forTeam:{corners:s?2:i<4?6:3},allowed:{corners:s?i<4?6:3:2}})));
+ const home=valued(event,series).find(x=>x.row.key==='win'&&x.row.side===0);
+ assert.ok(home&&!home.v.eligible);
+ assert.equal(home.v.p,.625);assert.equal(home.v.expected,.1875);
+ assert.equal(home.ev.last.hits,4);assert.equal(home.minimum,1.61);
+ assert.match(cardText(home),/62,5 %/);assert.match(cardText(home),/4\/6 aciertos/);
+ assert.match(cardText(home),/Último fallo/);assert.match(cardText(home),/1,90/);
+ assert.equal(selectVip([home],{now:now+120001}).length,0);
+ for(const changes of [{state:'in'},{state:'post'},{cached:true},{timePending:true},{date:stamp(-1)}]){
+  assert.deepEqual(vipScreen({...event,...changes},series).candidates,[]);
+ }
+ const noValue=changes=>assert.equal(valued({...event,...changes},series).length,0);
+ noValue({captureTime:stamp(-120001)});noValue({captureTime:stamp(600000)});noValue({captureTime:undefined});
+ for(const notUsable of [{inPlay:true},{suspended:true},{archive:true},{seenAt:stamp(-120001)},{quoteTime:stamp(-86400001)}])
+  noValue({offers:[{...event.offers[0],...notUsable}]});
+ for(const price of [1.39,1.6,3.5])noValue({offers:[{book:'Casa',prices:[price,null,null]}]});
+ const gap=vipScreen({...event,offers:[{book:'Casa',prices:[3.5,null,null]}]},series);
+ assert.ok(gap.candidates.some(x=>x.v.gap&&x.tier==='review'));
+ const wrongTotals=vipScreen({...event,offers:[{book:'Casa',totalMarket:{line:2,prices:[1.9,2.1]}}]},series);
+ assert.equal(wrongTotals.candidates.some(x=>x.tier==='value'),false);
+ const partial=series.map(g=>[{},...g.slice(1,4)]);
+ const short=vipScreen({...event,offers:[]},partial).candidates.find(x=>x.row.key==='win');
+ assert.ok(short&&short.ev.stats.own.missing===1&&!short.v.p&&!short.book&&!short.minimum);
+ assert.ok(!cardText(short).includes('NaN'));
+ assert.equal(valued(event,series.map(g=>g.map((a,i)=>({...a,date:i>3?stamp(360000):a.date})))).length,0);
+ const watched=vipScreen({...event,offers:[]},series);
+ assert.ok(watched.candidates.length&&watched.candidates.every(x=>x.tier==='watch'&&!x.book&&!x.v.price&&x.minimum>=1.4));
+ const offer={book:'Local <prueba>',side:0,line:4.5,prices:[1.9,1.85],quoteTime:stamp()};
+ const special=valued({...event,offers:[],specials:[{...offer,key:'corners'}]},series)[0];
+ assert.ok(special.q.over&&special.q.line===4.5&&special.row.side===0);
+ assert.equal(special.category,'team');assert.match(cardText(special),/Local &lt;prueba&gt;/);
+ const hoops={...event,sport:'basketball',slug:'nba',league:'NBA',offers:[],teams:[{name:'Celtics',short:'BOS'},{name:'Spurs',short:'SAS'}],
+  props:[{...offer,player:'Ana Ruiz',stat:'pts',line:14.5}]};
+ const player={name:'Ana Ruiz',side:0,id:101,team:'BOS',logs:each(i=>({pts:i<4?18:8,min:29})),vipAvailable:true};
+ const nba=valued(hoops,[[],[]],[player])[0];
+ assert.equal(nba.category,'player');assert.equal(nba.q.line,14.5);assert.equal(nba.v.p,.625);
+ assert.match(cardText(nba),/29 minutos/);
+ for(const changes of [{name:'Otra'},{vipAvailable:false},{flag:'Out'}])assert.equal(valued(hoops,[[],[]],[{...player,...changes}]).length,0);
+ assert.equal(valued(hoops,[[],[]],[player,{...player,id:102,team:'SAS',side:1}]).length,0);
+ const game={gameId:'nba42',gameDateTimeUTC:stamp(-200000),gameStatus:3,homeTeam:{teamTricode:'BOS',teamName:'Celtics',score:109},awayTeam:{teamTricode:'SAS',teamName:'Spurs',score:106}};
+ const results=nbaPrevious(hoops,[game,game,{...game,gameId:'next',gameStatus:1},{...game,gameId:'zero',homeTeam:{...game.homeTeam,score:0}}]);
+ assert.deepEqual(results.map(i=>i.map(x=>x.a)),[[109],[106]]);
+ const atp={...event,sport:'tennis',slug:'atp',offers:[],league:'ATP',specials:[{...offer,key:'sets',side:-1,line:2.5}]};
+ const sets=[0,1].map(()=>each(i=>({sets:i<4?3:2})));
+ const tennis=valued(atp,sets)[0];
+ assert.equal(tennis.category,'set');assert.equal(tennis.q.line,2.5);
+ assert.ok(!vipScreen(atp,sets).candidates.some(x=>x.row.key==='win'));
+ const nfl={...event,sport:'football',slug:'nfl',league:'NFL',offers:[{book:'Casa',totalMarket:{line:43.5,prices:[1.9,2.05]}}]};
+ const football=valued(nfl,[0,1].map(()=>each(i=>({a:24,b:i<4?23:17}))))[0];
+ assert.equal(football.category,'total');assert.equal(football.q.line,43.5);
+ const all=[home,special,tennis,nba,football,...watched.candidates];
+ assert.equal(selectVip(all).length,4);assert.equal(selectVip(all,{category:'team'})[0],special);
+ assert.equal(selectVip(all,{sport:'tennis'})[0],tennis);
+ assert.equal(selectVip(all,{league:'NBA'})[0],nba);
+ assert.equal(selectVip(all,{tier:'watch'})[0].tier,'watch');
+ assert.equal(selectVip(all,{limit:2}).length,2);
+ const pending=()=>new Promise(()=>{});
+ await assert.rejects(limitTime(pending,5),/Tiempo agotado/);
+ const date=day(event.date);
+ let resolve,intermediate=false,after=0,late;
+ const finished=()=>new Promise(r=>resolve=r);
+ const ready=finished();
+ const scan=createScan(date,{batch:2,parallel:2,boardMs:55,matchMs:35,
+  fixtures:async(s,l,start,end,progress)=>{
+   if(s==='football')return pending();
+   if(s==='basketball')throw Error('No disponible');
+   if(s==='tennis')return {rows:[atp]};
+   const part={rows:[event,event,{...event,date:stamp(-86400000)}]};
+   progress(part);
+   return {rows:[...part.rows,...[1,2].map(i=>({...event,id:'more'+i,teams:[{name:'Otro '+i},event.teams[1]]}))]};
+  },
+  analyse:async(e,send,alive)=>{
+   if(e.id==='more1'){late=()=>send(e,series,[]);return pending()}
+   if(alive())send(e,e.sport==='tennis'?sets:series,[]);
+  },
+  notify:s=>{
+   after++;
+   if(s.pending.length&&s.results.length)intermediate=true;
+   if(!s.busy)resolve(s);
+  }
+ });
+ scan.start();const first=await ready;
+ assert.ok(intermediate);assert.equal(first.jobs.length,4);assert.equal(first.finished,2);assert.equal(first.waiting,2);
+ assert.ok(first.boards.get('football').error&&first.boards.get('basketball').error);
+ const next=finished();scan.more();const last=await next;
+ assert.equal(last.waiting,0);assert.equal(last.failed,1);assert.equal(last.finished,4);
+ const before=after;late();assert.equal(after,before);
+ scan.close();scan.more();assert.equal(after,before);
+ let wakes=0,resume;
+ const entered=new Promise(yes=>resume=yes);
+ const stop=createScan(date,{fixtures:s=>({rows:s==='soccer'?[event]:[]}),analyse:(e,send)=>{late=()=>send(e,series,[]);resume();return pending()},notify:()=>wakes++});
+ stop.start();await entered;stop.close();const silent=wakes;late();await Promise.resolve();assert.equal(wakes,silent);
+ console.log('Picks VIP · cuatro deportes, precios, filtros, jugadores, caducidad, lotes, cancelación y respuestas parciales verificados.');
+}

@@ -1,7 +1,7 @@
 import {decimal,historyMarkets} from './trend-data.mjs';
 
-// VIP and automatic picks still require the complete sample, even when the
-// interactive chart has enough data to show a partial history.
+// The ten-game trend list requires a complete sample. The interactive chart
+// and the separate VIP screen can work with partial histories.
 export function strongLines(e,series,players=[],inventory=false){
   const rows=[];
   for(const market of historyMarkets(e,series,players)){

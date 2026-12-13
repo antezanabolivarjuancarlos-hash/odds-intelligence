@@ -8,8 +8,11 @@ import {showNBA,extractPlayers} from './basketball.mjs';
 import {loadGameStats,nflPlayers} from './boxes.mjs';
 import {houseBoard} from './house.mjs';
 
-export async function tennisSeries(e,api){
- const [primary,extra]=await Promise.all([recentTennis(e,api).catch(()=>[[],[]]),extraHistory(e)]);
+export async function tennisSeries(e,api,onSample){
+ const [primary,extra]=await Promise.all([
+  recentTennis(e,api,undefined,undefined,onSample).catch(()=>[[],[]]),
+  extraHistory(e).then(rows=>{if(rows.some(g=>g.length))onSample?.(rows);return rows})
+ ]);
  return primary.map((group,i)=>{
   if(!extra[i].length)return group;
   const from=extra[i].at(-1).date;

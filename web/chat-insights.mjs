@@ -120,6 +120,7 @@ export function explainPrice(e,row,q,what){
  if(!v.p)return {q,html:html+paragraph('En este mercado solo puedo mostrar el historial. Faltan datos comparables, el partido comenzó o la línea admite devolución.')+logDetails(row,q)};
  const floor=Math.floor((1/v.p)*100+1e-9)/100+.01;
  html+=paragraph('Con la estimación de '+pct(v.p)+', la cuota justa ronda '+price(1/v.p)+'. La primera cuota de dos decimales por encima del equilibrio es '+price(floor)+'.');
+ if(e.vipView)html+=paragraph('Picks VIP usa una cuota mínima de 1,40. Para esta línea, el precio objetivo es '+price(Math.max(1.40,floor))+' o más. También debe haber una cuota reciente y datos comparables.');
  if(v.price){
   const label=q.price?'Tu escenario':v.quote.book;
   const diff=v.p-1/v.price;

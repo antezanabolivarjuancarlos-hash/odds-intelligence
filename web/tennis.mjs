@@ -147,13 +147,14 @@ export function seasonHistory(e,rows){
   });
  });
 }
-export async function recentTennis(e,api,results=tennisResults,season=seasonData){
+export async function recentTennis(e,api,results=tennisResults,season=seasonData,onSample){
  const date=day(e.date);
  const requests=Array.from({length:7},(_,i)=>results(addDays(date,-i-1)));
  const tours=e.slug==='wta'?['wta']:e.slug==='atp'?['atp','challenger']:/challenger/i.test(e.league)?['challenger','wta']:['atp','wta','challenger'];
  const year=Number(date.slice(0,4)),years=Number(date.slice(5,7))<=3?[year,year-1]:[year];
- const [base,days,old]=await Promise.all([espnRecent(e,api).catch(()=>[[],[]]),Promise.allSettled(requests),Promise.allSettled(years.flatMap(y=>tours.map(t=>season(y,t))))]);
- const history=seasonHistory(e,old.flatMap(x=>x.status==='fulfilled'?x.value:[]));
+ const early=groups=>{if(groups.some(g=>g.length))onSample?.(groups);return groups};
+ const tourData=Promise.allSettled(years.flatMap(y=>tours.map(t=>season(y,t)))).then(old=>early(seasonHistory(e,old.flatMap(x=>x.status==='fulfilled'?x.value:[]))));
+ const [base,days,history]=await Promise.all([espnRecent(e,api).catch(()=>[[],[]]).then(early),Promise.allSettled(requests),tourData]);
  const key=s=>canonical(String(s).replace(/\s*\(\d+\)\s*$/,''));
  const records=days.flatMap(x=>x.status==='fulfilled'?x.value.events||[]:[]);
  return base.map((group,i)=>{

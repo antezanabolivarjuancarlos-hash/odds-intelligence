@@ -319,7 +319,7 @@ function answerOne(text,e,last,plan=null,strict=false){
 const paragraphNote=text=>'<p>'+esc(text)+'</p>';
 const conversations=new Map();
 export function attachChat(node,e){
- node.className='chat';node.id='match-chat';
+ node.className='chat';node.id=e.vipView?'vip-chat':'match-chat';
  const names=e.teams.map(t=>t.name),key=[e.sport,e.id,e.date,...names].join('|');
  const store=conversations.get(key)||{items:[],last:null};
  if(conversations.size>=12&&!conversations.has(key))conversations.delete(conversations.keys().next().value);
