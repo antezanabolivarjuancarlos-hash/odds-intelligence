@@ -3,7 +3,7 @@ import {day} from './model.mjs';
 import {escapeText as esc,evaluateTrend} from './trend-data.mjs';
 import {describe,ticketTotals,pc,fmt,signed,extraComparison} from './ticket-model.mjs';
 import {matchName,priceValue} from './ticket-parse.mjs';
-import {inspectTicket,chooseScan} from './ticket-layout.mjs';
+import {inspectTicket,chooseScan,ticketPrice} from './ticket-layout.mjs';
 import {mountRegion,originStrip} from './ticket-region.mjs';
 
 const icon=(paths,cls='')=>'<svg class="'+cls+'" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+paths+'</svg>';
@@ -17,7 +17,7 @@ const field=(name,value,placeholder,extra='')=>'<input data-key="'+name+'" value
 const label=(txt,input,cl='')=>'<label class="'+cl+'">'+txt+input+'</label>';
 const maxLegs=16;
 const layout='<div class="bt-head"><div><small>'+scan+' MI BOLETO</small><h2>Sube una imagen de tu combinada o apuesta simple</h2>'+
- '<p>El lector compara varias lecturas, separa los renglones y marca cifras dudosas.</p></div>'+button('clear','Borrar todo','bt-reset')+'</div>'+
+ '<p>El lector separa las selecciones por partido y distingue las cuotas individuales de las compartidas.</p></div>'+button('clear','Borrar todo','bt-reset')+'</div>'+
  '<dialog data-area="viewer" aria-label="Captura completa"><div>'+button('close','Cerrar')+'</div><img alt="Captura completa del boleto"></dialog>'+
  '<div class="bt-drop" data-area="drop"><button data-do="zoom" type="button" hidden class="bt-zoom"><img alt="Vista previa del boleto" data-area="thumb"><span>Ampliar</span></button><div class="bt-illus">'+scan+'</div>'+
  '<div class="bt-copy"><b>Arrastra tu captura o elígela de la galería</b><p>También puedes pegar una imagen aquí. Hasta 15 MB.</p></div>'+
@@ -38,25 +38,33 @@ const layout='<div class="bt-head"><div><small>'+scan+' MI BOLETO</small><h2>Sub
  '<p class="bt-note">+18 · Análisis estadístico orientativo. Ninguna selección garantiza resultados.</p>';
 
 const needsCheck=leg=>leg.issues?.length&&!leg.verified;
-function rowView(leg,i,ratio,loose){
+function rowView(leg,i,ratio,loose,legs){
+ const group=leg.bundle,first=group&&legs[i-1]?.bundle!==group;
+ const members=group?legs.filter(l=>l.bundle===group):[];
+ const groupTop=first?'<div class="bt-bundle"><div><small>CUOTA DEL GRUPO · '+members.length+' SELECCIONES</small><strong>'+esc(leg.event)+'</strong></div>'+
+  label('Cuota conjunta',field('groupPrice',group.price,'Sin leer','inputmode="decimal" maxlength="12" autocomplete="off"'))+
+  '<p>Esta cuota cubre todo el grupo y se cuenta una sola vez.</p>'+button('separate','Separar cuotas')+'</div>':'';
+ const groupLabel=group?'<span class="bt-caption">Grupo · '+(members.indexOf(leg)+1)+' de '+members.length+'</span>':'';
  const pending=needsCheck(leg);
  const verdict=leg.fromScan?'<span class="bt-readtag">'+(pending?'Por revisar':leg.verified?'Confirmada':'Leída')+'</span>':'';
  const strip=leg.fromScan&&ratio?originStrip(leg.box,ratio)||button('region-row','Releer esta fila'):'';
  const concern=leg.issues?.length?'<div class="bt-concern"><p>'+esc(leg.issues.join(' '))+'</p>'+button('verify',pending?'Confirmar fila':'Volver a revisar')+'</div>':'';
- const offer=!leg.price&&loose.length?'<div class="bt-loose"><b>Asignar una cuota suelta</b>'+loose.map((v,k)=>'<button type="button" data-do="assign" data-n="'+k+'">'+esc(v)+'</button>').join('')+'</div>':'';
+ const offer=!group&&!leg.price&&loose.length?'<div class="bt-loose"><b>Asignar una cuota suelta</b>'+loose.map((v,k)=>'<button type="button" data-do="assign" data-n="'+k+'">'+esc(v)+'</button>').join('')+'</div>':'';
  const choice='<select data-key="sport">'+sports.map(([k,v])=>'<option value="'+k+'"'+(k===leg.sport?' selected':'')+'>'+v+'</option>').join('')+'</select>';
- return '<div class="bt-row'+(pending?' bt-check':'')+'" data-i="'+i+'"><div class="bt-rowtop"><b>'+step(i+1)+'</b>'+verdict+button('open','Usar partido abierto')+button('delete','Quitar')+'</div>'+strip+'<div class="bt-fields">'+
+ return '<div class="bt-row'+(pending?' bt-check':'')+'" data-i="'+i+'">'+groupTop+'<div class="bt-rowtop"><b>'+step(i+1)+'</b>'+groupLabel+verdict+button('open','Usar partido abierto')+button('delete','Quitar')+'</div>'+strip+'<div class="bt-fields'+(group?' bt-shared':'')+'">'+
   label('Deporte',choice)+label('Fecha',field('date',leg.date,'','type="date" required'))+
   label('Partido',field('event',leg.event,'Equipo A vs Equipo B','list="bt-events" maxlength="180" autocomplete="off"'),'bt-wide')+
-  label('Selección',field('market',leg.market,'Más de 2,5 goles','maxlength="240" autocomplete="off"'),'bt-wide')+
-  label('Cuota',field('price',leg.price,'1,80','inputmode="decimal" maxlength="12" autocomplete="off"'),'bt-odds')+
+  label('Selección',group?'<textarea data-key="market" rows="2" maxlength="240" autocomplete="off">'+esc(leg.market)+'</textarea>':field('market',leg.market,'Más de 2,5 goles','maxlength="240" autocomplete="off"'),'bt-wide')+
+  (group?'':label('Cuota',field('price',leg.price,'1,80','inputmode="decimal" maxlength="12" autocomplete="off"'),'bt-odds'))+
   '</div>'+offer+concern+'</div>';
 }
 const metric=(label,value,kind='')=>'<div class="'+kind+'"><span>'+label+'</span><b>'+value+'</b></div>';
 function overall(results,total,expected,extra,omit){
  const t=ticketTotals(results,total,expected,omit),combo=results.length>1;
+ const grouped=results.some(x=>x.leg.bundle);
+ const calculated=grouped&&!total&&(!expected||expected===results.length)?ticketPrice(results.map(x=>x.leg)):null;
  const summary='<div class="bt-section"><h3>'+(combo?'Combinada':'Apuesta simple')+'</h3><b>'+t.available+' de '+t.n+' con estimación</b></div>';
- const display='<div class="bt-figures">'+metric('Cuota total',fmt(t.price))+metric('Prob. estimada',pc(t.p))+metric('Equilibrio',pc(t.implied))+metric('Valor esperado',signed(t.ev),t.ev>0?'positive':t.ev<0?'negative':'')+'</div>';
+ const display='<div class="bt-figures">'+metric(calculated?'Cuota calculada':'Cuota total',fmt(t.price??calculated))+metric('Prob. estimada',pc(t.p))+metric('Equilibrio',pc(t.implied))+metric('Valor esperado',signed(t.ev),t.ev>0?'positive':t.ev<0?'negative':'')+'</div>';
  let explanation='';
  if(t.reason)explanation='<p class="bt-warn">'+esc(t.reason)+'</p>';
  else{
@@ -85,7 +93,7 @@ function series(own){
 }
 function verdict(result,i){
  const x=result,option=x.leg;
- const display='<div class="bt-figures">'+metric('Cuota del boleto',fmt(x.price))+metric('Prob. estimada',pc(x.p))+metric('Cuota de equilibrio',fmt(x.fair))+metric('Valor esperado',signed(x.ev),x.ev>0?'positive':x.ev<0?'negative':'')+'</div>';
+ const display='<div class="bt-figures">'+metric(option.bundle?'Cuota del grupo':'Cuota del boleto',fmt(option.bundle?priceValue(option.bundle.price):x.price))+metric('Prob. estimada',pc(x.p))+metric('Cuota de equilibrio',fmt(x.fair))+metric('Valor esperado',signed(x.ev),x.ev>0?'positive':x.ev<0?'negative':'')+'</div>';
  return '<article class="bt-verdict '+x.grade+'"><div class="bt-section"><small>'+step(i+1)+' · '+esc(x.event||'Falta partido')+'</small><strong>'+esc(x.decision)+'</strong></div>'+
  '<h4>'+esc(x.title||'Falta mercado')+'</h4><span class="bt-caption">'+esc(option.date)+' · '+esc(option.market)+'</span>'+display+series(x.own)+
  '<p class="bt-lead">'+esc(x.reason)+'</p>'+x.lines.map(l=>'<p>'+esc(l)+'</p>').join('')+
@@ -124,7 +132,8 @@ export function attachTicket(node,getBoard,lookup){
   node.querySelector('datalist').innerHTML=events.slice(0,1500).map(e=>'<option value="'+esc(matchName(e))+'"></option>').join('');
  }
  function swapMenu(){
-  const box=area('swap');box.hidden=legs.length<2;
+  const box=area('swap');box.hidden=legs.length<2||legs.some(l=>l.bundle);
+  if(box.hidden)return;
   const [first,second]=box.querySelectorAll('select');
   for(const [k,s] of [first,second].entries()){
    const prev=s.value;
@@ -135,12 +144,14 @@ export function attachTicket(node,getBoard,lookup){
  function warnings(){
   const count=legs.length;
   const mismatch=expected&&expected!==count;
-  const wrong=legs.some(l=>l.price&&!priceValue(l.price))||total.value&&!priceValue(total.value);
-  const rawProduct=legs.every(l=>priceValue(l.price))?legs.reduce((n,l)=>n*priceValue(l.price),1):null;
+  const wrong=legs.some(l=>l.price&&!priceValue(l.price)||l.bundle?.price&&!priceValue(l.bundle.price))||total.value&&!priceValue(total.value);
+  const rawProduct=ticketPrice(legs);
+  const grouped=legs.some(l=>l.bundle);
+  total.placeholder=grouped&&rawProduct&&!mismatch?fmt(rawProduct):'Automática';
   const listed=priceValue(total.value);
   const alert=mismatch?'Se indicaron '+expected+' selecciones. Revisa si falta alguna fila.':wrong?'Hay una cuota inválida. Usa el formato decimal, por ejemplo 1,80.':
    rawProduct&&listed&&Math.abs(listed-rawProduct)>Math.max(.02,rawProduct*.015)?'El producto de las cuotas ('+fmt(rawProduct)+') difiere de la cuota total. Revisa los decimales.':'';
-  area('alert').innerHTML=alert?'<p class="bt-warn">'+alert+'</p>'+(mismatch?button('confirm','Confirmo que el boleto tiene '+count+' selecciones'):''):'';
+  area('alert').innerHTML=alert?'<p class="bt-warn">'+alert+'</p>'+(mismatch?button('confirm','Confirmo que el boleto tiene '+count+' selecciones'):''):grouped&&rawProduct&&!listed?'<p class="bt-quoted">Cuota calculada <b>'+fmt(rawProduct)+'</b> · Cada grupo se cuenta una vez. Comprueba el total en la casa.</p>':'';
  }
  function backup(){
   prior=structuredClone({legs,expected,total:total.value,raw:raw.value,choice,loose,notes,passes});
@@ -153,7 +164,8 @@ export function attachTicket(node,getBoard,lookup){
  function render(){
   area('editor').hidden=!legs.length;
   node.querySelector('.bt-reset').hidden=!(legs.length||url||prior||!area('raw').hidden);
-  area('count').textContent=legs.length===1?'Simple':'Combinada · '+legs.length;
+  const events=new Set(legs.map(l=>l.event).filter(Boolean)).size;
+  area('count').textContent=legs.some(l=>l.bundle)?events+(events===1?' partido':' partidos')+' · '+legs.length+' selecciones':legs.length===1?'Simple':'Combinada · '+legs.length;
   jump.innerHTML=scan+' Mi boleto'+(legs.length?' ('+legs.length+')':'');
   area('scan-tools').hidden=!url&&!prior;
   actionBtn('crop').hidden=!url;
@@ -167,7 +179,7 @@ export function attachTicket(node,getBoard,lookup){
      [['auto','Automática'],['top','Encima del mercado'],['bottom','Debajo del mercado']].map(([v,label])=>'<option value="'+v+'" '+(choice.order===v?'selected':'')+'>'+label+'</option>').join('')+'</select></label></div>':'')+
    (choice&&passes[choice.index]?.label?'<p>Método seleccionado · '+esc(passes[choice.index].label)+'</p>':'')+notes.map(text=>'<p>'+esc(text)+'</p>').join('')+(pending?'<p>Compara las filas marcadas con la imagen. Se omiten del cálculo hasta que las confirmes.</p>':'');
   const ratio=url&&img.naturalHeight?img.naturalWidth/img.naturalHeight:0;
-  rows.innerHTML=legs.map((leg,i)=>rowView(leg,i,ratio,loose)).join('');
+  rows.innerHTML=legs.map((leg,i)=>rowView(leg,i,ratio,loose,legs)).join('');
   if(url)for(const image of rows.querySelectorAll('.bt-snippet img'))image.src=url;
   entries();warnings();swapMenu();
  }
@@ -176,6 +188,15 @@ export function attachTicket(node,getBoard,lookup){
   if(url)URL.revokeObjectURL(url);
   url=null;img.removeAttribute('src');zoom.hidden=true;viewer.querySelector('img').removeAttribute('src');if(viewer.open)viewer.close();
   emptyReview();render();
+ }
+ function separateGroup(leg){
+  const group=leg?.bundle;
+  if(!group)return;
+  for(const l of legs)if(l.bundle===group){
+   delete l.bundle;l.verified=false;
+   l.issues=['La cuota de grupo se retiró. Comprueba esta selección y su precio individual.'];
+  }
+  total.value='';
  }
  function applyReading(parsed,target=-1,scanChoice=null,sourcePasses=[]){
   const isRow=target!==-1;
@@ -198,6 +219,7 @@ export function attachTicket(node,getBoard,lookup){
    const l=fresh[0];
    if(target===-2)legs.push(l);
    else{
+    separateGroup(legs[target]);
     if(!parsed.legs[0].date)l.date=legs[target].date;
     l.sport=legs[target].sport;legs[target]=l;
    }
@@ -283,7 +305,24 @@ export function attachTicket(node,getBoard,lookup){
   const name=ev.target.dataset.key;
   if(name){
    const leg=legs[Number(ev.target.closest('[data-i]').dataset.i)];
+   if(name==='groupPrice'){
+    leg.bundle.price=ev.target.value;
+    emptyReview();warnings();return;
+   }
    leg[name]=ev.target.value;
+   if(leg.bundle&&['sport','date','event'].includes(name)){
+    legs.forEach((other,j)=>{
+     if(other===leg||other.bundle!==leg.bundle)return;
+     other[name]=leg[name];other.verified=false;
+     rows.children[j].querySelector('[data-key="'+name+'"]').value=leg[name];
+     if(needsCheck(other)){
+      rows.children[j].classList.add('bt-check');
+      rows.children[j].querySelector('[data-do="verify"]').textContent='Confirmar fila';
+      const tag=rows.children[j].querySelector('.bt-readtag');if(tag)tag.textContent='Por revisar';
+     }
+    });
+    if(name==='event')rows.children[legs.findIndex(x=>x.bundle===leg.bundle)].querySelector('.bt-bundle strong').textContent=leg.event;
+   }
    if(leg.issues?.length&&leg.verified){
     leg.verified=false;
     const row=ev.target.closest('[data-i]');row.classList.add('bt-check');
@@ -302,7 +341,11 @@ export function attachTicket(node,getBoard,lookup){
   if(btn.dataset.edit!=null)return openRow(Number(btn.dataset.edit));
   if(action==='file'){file.value='';file.click()}
   if(action==='undo')return restore();
+  if(action==='separate'){
+   backup();emptyReview();separateGroup(legs[i]);render();note('Puedes escribir una cuota por selección o deshacer el cambio.');return;
+  }
   if(action==='swap'){
+   if(legs.some(l=>l.bundle))return;
    const [a,b]=[...area('swap').querySelectorAll('select')].map(s=>Number(s.value));
    if(a===b||legs[a].price===legs[b].price){note('Elige dos filas con cuotas diferentes.');return}
    backup();emptyReview();
@@ -345,11 +388,11 @@ export function attachTicket(node,getBoard,lookup){
   if(action==='open'){
    const e=getBoard().selected;
    if(!e){note('Abre un partido en la cartelera o escribe los dos rivales.');return}
-   backup();emptyReview();delete legs[i].link;legs[i].verified=false;
+   backup();emptyReview();separateGroup(legs[i]);delete legs[i].link;legs[i].verified=false;
    Object.assign(legs[i],{event:matchName(e),date:day(e.date),sport:e.sport});
    render();openRow(i);
   }
-  if(action==='delete'){backup();legs.splice(i,1);emptyReview();choice=null;passes=[];total.value='';render()}
+  if(action==='delete'){backup();separateGroup(legs[i]);legs.splice(i,1);emptyReview();choice=null;passes=[];total.value='';render()}
   if(action==='confirm'){expected=legs.length;emptyReview();warnings()}
   if(action==='analyse')analyse();
   if(action==='editall')area('editor').scrollIntoView({block:'start'});

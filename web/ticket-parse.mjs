@@ -62,6 +62,7 @@ export function decodeMarket(e,rows,text,link,event=''){
   .replace(/\b(?:resultado|doble oportunidad)\s*-\s*/g,'')
   .replace(/[()]/g,' ').replace(/[:|·]/g,' ').replace(/\s+/g,' ').trim();
  if(/\b(?:empate sin apuesta|empate no|sin prorroga|empate apuesta|resultado exacto|anota primero|proximo|anotara en|devolucion|marcara en|minutos? [0-9]|cada tiempo|ambos tiempos|1t|2t|mitad del partido|goleador)\b/.test(t))throw Error('Confirma las reglas de este mercado especial. No hay una serie equivalente.');
+ if(/\b(?:suplente|sustituto|reemplazo)\b/.test(t))throw Error('El mercado incluye al sustituto. El historial individual no cubre esa regla.');
  if(!t)throw Error('Falta la selección. Indica el mercado y su línea.');
  if(/\b(anotador|marcador exacto|asiatic[oa]|clasifica|prorroga|penal(?:es|tis)?|sin empate|draw no bet|dnb|mitad final|descanso final|primer gol|primero en|especial|empate no valido|constructor|combinad[oa]|cuarto|periodo|tarjetas(?! (?:amarilla|roja)))\b/.test(t))throw Error('Esta modalidad tiene reglas propias. No la sustituí por un mercado parecido.');
  const [home,away]=e.teams;

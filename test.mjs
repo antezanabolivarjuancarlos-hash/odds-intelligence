@@ -1014,3 +1014,60 @@ console.log('Chat del partido · preguntas dobles, seguimiento, precios, sedes, 
  assert.equal(await state('subscriber',invite,broken),'paid');
  console.log('Acceso · creador con prueba vencida, alta única, identidad estable, 48 horas de clientes, pago, sesión anónima y errores verificados.');
 }
+{
+ const {inspectTicket,spatialRows,ticketPrice,chooseScan,parseTicket}=await import('./web/ticket-layout.mjs');
+ const {symbolFilter}=await import('./web/ticket-bands.mjs');
+ const {decodeMarket}=await import('./web/ticket-parse.mjs');
+ const {ticketTotals}=await import('./web/ticket-model.mjs');
+ // Two builders, five markets, two header prices. Team, player and corner
+ // labels wrap on a narrow screen. The close buttons do not mean a draw.
+ const slip=['Individual Múltiple Sistema','O BB 2/10 x','Norte vs. Central 1,36','Doble oportunidad x',
+  'Empate o Central','Total de goles x','Más de 1.5','BB 3/10 ×','Deportivo Azul vs. 2.12',
+  'Atlético Verde','Hándicap x','Atlético Verde (+1.5)','Remates [Álex Pérez (ATL)] y x','suplente',
+  'Más de 1.5','Total de córners de Deportivo x','Azul','Más de 3.5','Ganar: BOB 120.00','Limpiar todo'];
+ const text=slip.join('\n'),a=inspectTicket(text),legs=a.legs;
+ assert.equal(legs.length,5);
+ assert.deepEqual(legs.map(l=>l.event),[...Array(2).fill('Norte vs Central'),...Array(3).fill('Deportivo Azul vs Atlético Verde')]);
+ assert.deepEqual(legs.map(l=>l.market),['Doble oportunidad · Empate o Central','Más de 1.5 goles','Hándicap Atlético Verde (+1.5)',
+   'Remates [Álex Pérez (ATL)] y suplente · Más de 1.5','Más de 3.5 córners de Deportivo Azul']);
+ assert.ok(legs.every(l=>!l.price));
+ assert.deepEqual([...new Set(legs.map(l=>l.bundle))],[{price:'1.36',size:2},{price:'2.12',size:3}]);
+ assert.equal(a.total,'');assert.equal(ticketPrice(legs).toFixed(2),'2.88');
+ assert.equal(ticketPrice(parseTicket('2 partidos\n'+text).legs).toFixed(2),'2.88');
+ assert.equal(inspectTicket('Combinada (2)\n'+text+'\nCuota total 2.88').notes.length,0);
+ const alt=structuredClone(legs);alt[1].bundle.price='1,50';
+ assert.equal(ticketPrice(alt).toFixed(2),'3.18');assert.equal(ticketPrice(legs).toFixed(2),'2.88');
+ assert.equal(ticketPrice(legs.slice(1)),null);
+ const partial=inspectTicket(slip.slice(0,15).join('\n'));
+ assert.ok(partial.legs.at(-1).issues.some(msg=>msg.includes('3 selecciones')));
+ assert.equal(ticketPrice(partial.legs),null);
+ const lost=inspectTicket(text.replace('2.12','212'));
+ assert.equal(lost.legs[2].event,legs[2].event);assert.equal(lost.legs[2].bundle.price,'');
+ assert.ok(lost.legs[2].issues.some(msg=>msg.includes('sin decimal')));assert.equal(ticketPrice(lost.legs),null);
+ assert.equal(ticketPrice(inspectTicket(text.replace('vs. 2.12','vs.\n2.12')).legs).toFixed(2),'2.88');
+ const single=inspectTicket('BB 2/10\nNorte vs Central\nTotal de goles\nMás de 1,5\nHándicap\nNorte (-1.5)\nCuota total 2,57');
+ assert.equal(ticketPrice(single.legs),2.57);assert.ok(single.legs.every(l=>!l.price));
+ const priced=parseTicket('Norte vs Este\nMás de 1.5 goles 1,80\nMenos de 3.5 goles 1.60').legs;
+ assert.deepEqual(priced.map(l=>l.price),['1.80','1.60']);assert.ok(priced.every(l=>!l.bundle));
+ const side=parseTicket('O BB 2/10 x\nUnión vs. 1.82\nSur\n1X2\nUnión\nTotal de goles\nMás de 2.5');
+ assert.deepEqual(side.legs.map(l=>l.market),['1X2 Unión','Más de 2.5 goles']);
+ const tsv=(x,y,w,t,c=94)=>[5,1,1,1,1,1,x,y,w,16,c,t].join('\t');
+ const tokens=slip.map((s,i)=>tsv(65,15+i*34,255,s)).concat(tsv(24,15+2*34,16,'MP',21));
+ const image=new Uint8Array(520*720*4).fill(245);
+ for(let y=83;y<99;y++)for(let x=24;x<40;x++)image.set([24,80,200,255],(y*520+x)*4);
+ const filter=symbolFilter(image,520,720);
+ const rows=spatialRows(tokens.join('\n'),520,720,undefined,filter);
+ assert.equal(rows[2].text,slip[2]);
+ assert.equal(filter({text:'1X2',x0:24,y0:83,x1:40,y1:99}),false);
+ const other=rows.map(r=>({...r,text:r.text.replace('2.12','2.72')}));
+ const best=chooseScan([{rows,confidence:95},{rows:other,confidence:65}]);
+ assert.equal(ticketPrice(best.legs).toFixed(2),'2.88');assert.ok(best.legs[2].issues.some(s=>s.includes('2.72')));
+ assert.ok(best.legs[1].box.y1<best.legs[2].box.y0);
+ const results=legs.map((leg,i)=>({leg,key:i,p:.8,stress:.7}));
+ assert.equal(ticketTotals(results,'2.88').p,undefined);assert.match(ticketTotals(results).reason,/conjunta/);
+ assert.throws(()=>decodeMarket({sport:'soccer'},[],legs[3].market),/sustituto/);
+ const e={sport:'soccer',teams:[{name:'Norte'},{name:'Central'}]};
+ const unbeaten={category:'Equipo',key:'unbeaten',side:1,id:'x2'};
+ assert.equal(decodeMarket(e,[unbeaten],legs[0].market).q.id,'x2');
+ console.log('Escáner móvil · cinco mercados, dos cuotas conjuntas, iconos, renglones partidos y decimales dudosos verificados.');
+}

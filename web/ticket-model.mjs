@@ -69,6 +69,7 @@ export function assessLeg(leg,e,now=Date.now()){
  if(live)lines.push('Para la misma línea, '+live.book+' publicó '+fmt(live.price)+' a las '+new Date(live.time).toLocaleTimeString('es-BO',{timeZone:'America/La_Paz',hour:'2-digit',minute:'2-digit'})+' en Bolivia.'+(price&&live.price>price?' La cuota de tu boleto paga menos.':'')+' Comprueba las reglas y la disponibilidad.');
  else lines.push('Sin una cuota publicada reciente para contrastar exactamente esta línea. El precio del boleto puede haber cambiado.');
  const result={...base,p,stress,fair:1/p,good};
+ if(leg.bundle)return {...result,reason:'El precio corresponde a todo el grupo. Esta estimación solo describe la selección y no permite calcular su valor por separado.'};
  if(!price)return {...result,reason:'Falta una cuota decimal válida. Solo habría margen por encima de '+fmt(1/p)+' según esta muestra.'};
  const implied=1/price,evPct=p*price-1,stressEv=stress*price-1;
  const gap=Math.abs(implied-p)>=.25;
@@ -111,6 +112,7 @@ export function ticketTotals(results,rawTotal='',expected=0,omit){
  const price=manual||productPrice,available=results.filter(r=>Number.isFinite(r.p)).length;
  const stop=msg=>({price:manual,reason:msg,n,available});
  if(expected&&expected!==n)return stop('La captura indica '+expected+' selecciones y hay '+n+' filas. Verifica el boleto completo antes de calcular el total.');
+ if(results.some(r=>r.leg?.bundle))return stop('El boleto contiene mercados del mismo partido con cuota conjunta. Se muestran las estadísticas por selección. Sus probabilidades pueden depender entre sí.');
  if(!n||available<n)return stop(n===1?'Faltan datos para estimar esta selección. Revisa el detalle de la fila.':
   'Falta una estimación en '+(n-available)+(n-available===1?' selección.':' selecciones.')+' El resultado de las demás se muestra por separado.');
  if(rawTotal!==''&&!manual)return stop('Corrige la cuota total. Usa un número decimal mayor que 1.');

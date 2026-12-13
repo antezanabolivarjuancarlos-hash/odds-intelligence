@@ -34,7 +34,7 @@ const union=(rows,pad=0)=>({
  y0:Math.max(0,Math.min(...rows.map(r=>r.y0))-pad),y1:Math.min(1,Math.max(...rows.map(r=>r.y1))+pad)
 });
 export const fullPage={x0:0,x1:1,y0:0,y1:1};
-export function spatialRows(tsv,width,height,region=fullPage){
+export function spatialRows(tsv,width,height,region=fullPage,symbol){
  const words=[];
  for(const line of String(tsv||'').split('\n')){
   const fields=line.split('\t');
@@ -75,8 +75,15 @@ export function spatialRows(tsv,width,height,region=fullPage){
  const slices=cut?[0,1].map(side=>lines.map(line=>({...line,words:line.words.filter(w=>((w.x0+w.x1)/2<cut?0:1)===side)})).filter(line=>line.words.length)):[lines];
  const out=[];
  for(const [column,slice] of slices.entries())for(const line of slice){
-  const tokens=line.words.sort((a,b)=>a.x0-b.x0);
+  const tokens=line.words.filter(w=>!symbol||!symbol(w)).sort((a,b)=>a.x0-b.x0);
+  if(!tokens.length)continue;
+  const lead=tokens[0];
+  const headingAfterIcon=/^(?:handicap|doble (?:oportunidad|posibilidad)|total de)\b/.test(strip(tokens.slice(1,4).map(w=>w.text).join(' ')));
+  if(tokens.length>1&&(lead.confidence<55||headingAfterIcon)&&lead.text.length<=2&&lead.x0<width*.2&&
+    !/\d|^vs?$/i.test(lead.text)&&isHeader(tokens.slice(1).map(w=>w.text).join(' ')))tokens.shift();
   const last=tokens.at(-1),before=tokens.at(-2);
+  const numericEdge=!!before&&last.x0>width*.68&&last.x0-before.x1>size*1.4&&/^\d{3,4}$/.test(last.text);
+  const close=!!before&&last.x0>width*.82&&last.x0-before.x1>size*1.4&&/^[xх×✕]$/i.test(last.text);
   const right=!!before&&last.x0>width*.60&&last.x0-before.x1>size*1.3&&/^[(@]?[0-9lIOo]+[,.][\dOoIl]{1,3}\)?$/.test(last.text);
   const visible=tokens.filter(w=>/[\p{L}\d]/u.test(w.text));
   if(!visible.length&&!/^(vs?|[-–—])$/i.test(last.text))continue;
@@ -85,8 +92,8 @@ export function spatialRows(tsv,width,height,region=fullPage){
   const x0=X(tokens[0].x0),x1=X(last.x1);
   const y0=Y(Math.min(...tokens.map(w=>w.y0))),y1=Y(Math.max(...tokens.map(w=>w.y1)));
   const previous=out.at(-1)?.column===column?out.at(-1):null;
-  out.push({text,x0,x1,y0,y1,right,column,gap:previous?(y0-previous.y1)/(Y(size)-Y(0)):0,
-   confidence:visible.reduce((a,b)=>a+b.confidence,0)/Math.max(1,visible.length),
+  out.push({text,x0,x1,y0,y1,right,close,column,gap:previous?(y0-previous.y1)/(Y(size)-Y(0)):0,
+   numericEdge,confidence:visible.reduce((a,b)=>a+b.confidence,0)/Math.max(1,visible.length),
    numeric:Math.min(100,...nums.map(w=>w.confidence))});
  }
  return out;
@@ -121,7 +128,7 @@ function splitEvent(text){
  const parts=line.match(vs);
  if(!parts)return {};
  const left=line.slice(0,parts.index).trim(),right=line.slice(parts.index+parts[0].length).trim();
- if(!left||!right||mark.test(strip(left))||choice.test(strip(left))||/^(?:ambos|si|no|mas|menos|over|under|ganador|doble oportunidad|handicap|goles|puntos|corners|rebotes|1x2)\b/.test(strip(right)))return {};
+ if(!left||!right||mark.test(strip(left))||choice.test(strip(left))||/^(?:ambos|si|no|mas|menos|over|under|ganador|doble oportunidad|handicap|total(?:es)?|goles|puntos|corners|remates|tiros|rebotes|1x2)\b/.test(strip(right)))return {};
  const m=strip(right).match(/\s+(?=(?:mas |menos |over |under |gana(?:dor)? |ambos |btts|empate|total |doble oportunidad|handicap|moneyline|1x2|goles |puntos |corners |[<>]))/);
  const away=(m?right.slice(0,m.index):right).replace(/\s+[-:]$/,'').trim();
  if(!/\p{L}/u.test(left)||!/\p{L}/u.test(away))return {};
@@ -176,6 +183,58 @@ function alignNames(units,events){
   units.splice(i+1,1);
  }
 }
+// Mobile builders put badges, delete icons and the price of the whole card in
+// separate columns. Keep the original OCR rows for the editor and alternate reads.
+const builderHeading=/^(?:doble (?:oportunidad|posibilidad)|handicap|(?:total(?:es)?(?: de)? )?(?:goles?|corners?|saques? de esquina|tiros?|remates?|disparos?|faltas?|tarjetas?|puntos|rebotes|asistencias|triples?|juegos|sets|yardas|aces|paradas))\b/;
+const signedLine=/(?:^|[\s(])[+-]\s*\d+(?:[,.]\d+)?\s*\)?$/;
+function isHeader(body){
+ const text=strip(body).replace(/^.+?\s+[-–—]\s+(?=total(?:es)?\b|remates|tiros|corners)/,'');
+ return builderHeading.test(text)&&!direction.test(text)&&!signedLine.test(body)&&!/\d[.,]\d/.test(body);
+}
+function mobileRows(rows){
+ const clean=[],list=rows.map(r=>({...r,text:r.text.trim()}));
+ let badge;
+ for(let i=0;i<list.length;i++){
+  const row=list[i],next=list[i+1];
+  let s=row.text.replace(/^[|*•▪■·●○◉›✓★⚽🏀🎾👕#~\s]+/u,'').replace(/\s*[✕✗✖×]\s*$/,'').trim();
+  // A secondary pass sometimes loses the point in a small price. Keep
+  // the match intact, but never reinsert a decimal by guessing its position.
+  if(/\s(?:vs?|contra)\.?\s+\d{3,4}$/i.test(s)||(row.numericEdge||/\s{3,}\d{3,4}$/.test(s))&&vs.test(s)){
+   row.unclearPrice=s.split(/\s/).at(-1);
+   s=s.replace(/\s+\d{3,4}$/,'');
+  }
+  if(Number.isFinite(row.y0))s=s.replace(/^(?:[|*]?[a-z]{1,2})\s+(?=(?:h[aá]ndicap|doble (?:oportunidad|posibilidad)|total de)\b)/i,'');
+  const n=strip(s);
+  if(!s||/^(?:limpiar todo|borrar selecciones|ganar\s*[: ]|individual\s+multiple|eliminar todo|anadir seleccion|realizar apuesta|aceptar cambios)/.test(n))continue;
+  // The numerator of "BB 3/10" counts markets of this match, not the entire slip.
+  const count=n.match(/(?:^|\s)(\d{1,2})\s*\/\s*(?:10|1o|[2-9]|1[1-9]|20)(?:\s*[x×]?)?$/);
+  const markBB=/^(?:.{0,5}\b(?:bb|bet ?builder)\b|crea(?:r)? (?:tu )?apuesta\b)/.test(n);
+  const nextGame=next&&/(?:\s(?:vs?|contra)\.?(?:\s|$)|\s[-–—]\s)/i.test(next.text);
+  if((markBB&&!vs.test(s)&&!mark.test(n)&&!/\d+[.,]\d+/.test(s))||
+    (count&&nextGame&&n.length<=20&&Number(count[1])<=10&&n!==count[0]&&!/\d{1,2}:\d{2}/.test(s))){
+   badge={size:count?Number(count[1]):0};continue;
+  }
+  if(nextGame&&/^(?:[o0](?:[o)]|$|\s+(?:[^\s]{1,4}\s+)?[x*o])|[o0]\s*[([]?\s*(?:bb|eb|ei|e)\s*[\])x*]*)$/i.test(n))continue;
+  if(nextGame&&n.length<=14&&!amount.test(n)&&!mark.test(n)&&!choice.test(n)&&
+    /^(?:[^\d\s]{1,2}\s+){1,3}(?:[023456789]|\d10|[ox])(?:\s*x)?$/.test(n))continue;
+  if(!/[\p{L}\d]/u.test(s)&&!/^[-–—@]$/.test(s))continue;
+  if(/^\s*[xX]\s*$/.test(s)&&row.x0>.8&&row.x1>.91&&clean.length&&isHeader(clean.at(-1).text))continue;
+  if((row.close||isHeader(s)||badge||/^(?:suplente|sustituto)/.test(n))&&!/^1\s*x\s*2/i.test(s))
+    s=s.replace(/\s+[xхX✗]\s*$/,'');
+  s=s.replace(/^(?:[^\p{L}\d\s+(-]{1,3}\s+)+(?=\p{L})/u,'')
+     .replace(/\b(empate)o\s+/i,'$1 o ').replace(/\bc[oó]mers\b/ig,'córners');
+  if(!s)continue;
+  const hasGame=/\s(?:vs?|contra)\.?(?:\s|$)|\s[-–—]\s/i.test(s);
+  clean.push({...row,text:s,...(badge&&hasGame?{badge}:{})});
+  if(hasGame||mark.test(n))badge=undefined;
+ }
+ return clean;
+}
+function mergedRow(span,text){
+ const rect=span.every(x=>Number.isFinite(x.y0))?union(span):{};
+ return {...span[0],...rect,text,right:span.some(x=>x.right),wrapped:true,
+  numeric:Math.min(...span.map(x=>x.numeric??100)),confidence:Math.min(...span.map(x=>x.confidence??100))};
+}
 // A single event name can wrap on a phone. Only join across an explicit separator.
 function joinFixtureRows(rows){
  const result=[];
@@ -183,15 +242,25 @@ function joinFixtureRows(rows){
  const sep=/^(?:[-–—]|vs?\.?|contra|@)$/i;
  for(let i=0;i<rows.length;i++){
   const a=rows[i],b=rows[i+1],c=rows[i+2];
+  // In a narrow header the second team often falls BELOW the right-aligned price.
+  const first=pricePart(normalized(a.text),a.right);
+  if(first.value&&/\s(?:vs?\.?|contra|[-–—@])$/i.test(first.body)&&name(first.body)&&name(b?.text)&&
+    !(b.gap>2.5)&&!pricePart(normalized(b.text),b.right).value&&!b.badge){
+   result.push(mergedRow([a,b],first.body+' '+b.text+' @'+first.value));
+   i++;continue;
+  }
   const ending=/\s(?:[-–—]|vs?\.?|contra|@)$/i.test(a.text.trim());
+  if(ending&&b&&amount.test(b.text)&&name(a.text)&&name(c?.text)&&!(b.gap>2.5)&&!(c.gap>2.5)&&
+    !pricePart(normalized(c.text),c.right).value&&!c.badge){
+   result.push(mergedRow([a,b,c],a.text+' '+c.text+' @'+b.text.match(amount)[1]));
+   i+=2;continue;
+  }
   const leading=b&&/^(?:[-–—]|vs?\.?|contra|@)\s/i.test(b.text.trim());
   const alone=b&&sep.test(b.text.trim());
   const right=alone?c:b;
   if((ending||leading||alone)&&name(a.text)&&name(right?.text)&&!(b.gap>2.5)&&!(right.gap>2.5)){
    const span=[a,b,...(alone?[c]:[])];
-   const rect=span.every(x=>Number.isFinite(x.y0))?union(span):{};
-   result.push({...a,...rect,text:span.map(x=>x.text).join(' '),right:right.right,wrapped:true,
-    numeric:Math.min(...span.map(x=>x.numeric??100))});
+   result.push(mergedRow(span,span.map(x=>x.text).join(' ')));
    i+=span.length-1;
   }else result.push(a);
  }
@@ -199,8 +268,8 @@ function joinFixtureRows(rows){
 }
 function collect(rows,baseDate,events){
  const units=[],notes=[];
- let total='',expected=0,expectTotal=false,skipAmount=false,footer=false;
- for(const src of joinFixtureRows(rows)){
+ let total='',expected=0,expectTotal=false,skipAmount=false,footer=false,countsGroups=false;
+ for(const src of joinFixtureRows(mobileRows(rows))){
   let line=normalized(src.text.replace(/[−–—]/g,' - ').replace(/^\s*(?:[●○◉•›✓✔✗×✕★✪⚽🏀🎾✅⏱>]|[([{]?\d{1,2}[.)\]]\s+)\s*/u,''))
    .replace(/^(?:partido|evento|mercado|selecci[oó]n)\s*:\s*/i,'')
    .replace(/^(?:[|•_*#~]+|[×✕✓✔])\s*/,'').replace(/\s*[|•_*~✓✔×]+$/,'').trim();
@@ -208,7 +277,11 @@ function collect(rows,baseDate,events){
   let n=strip(line);
   if(sportLine.test(strip(src.text)))continue;
   const counter=n.match(/\b(\d{1,2})\s*(?:selecciones|apuestas|pronosticos|eventos|partidos)\b/)||n.match(/^(?:combinada|selecciones|multiple|cupon)\s*[(·:]?\s*(\d{1,2})\s*\)?$/);
-  if(counter){expected=Number(counter[1]);continue}
+  if(counter){
+   expected=Number(counter[1]);
+   countsGroups=/partidos|eventos|^(?:combinada|multiple|cupon)\b/.test(n)&&!/selecciones/.test(n);
+   continue;
+  }
   if(expectTotal&&amount.test(line)){total=dots(line.match(amount)[1]);expectTotal=false;continue}
   expectTotal=false;
   if(totalRx.test(n)||/^(?:cuota final|coeficiente combinado|cuotas combinadas|total de la cuota|total combinado|cuota multiplicada)\b/.test(n)){
@@ -234,7 +307,7 @@ function collect(rows,baseDate,events){
   const body=(fixture.body??parsed.body).replace(/\s+-\s+/g,' ').replace(/^[\s:]+|[\s:]+$/g,'').trim();
   const b=strip(body);
   const category=heading.test(b)||/^(?:total(?: de)? (?:goles|corners|puntos|juegos|sets)|(?:goles|corners|puntos|juegos|sets) totales) \d+(?:[,.]\d)?$/.test(b);
-  const selection=direction.test(b)||choice.test(b)||mark.test(b)&&!category;
+  const selection=direction.test(b)||choice.test(b)||mark.test(b)&&!category||signedLine.test(body);
   const altered=/[lIiO|][.,]\d|\d[.,]\d?[Oo]\b/.test(src.text);
   units.push({src,event:fixture.event,inferred:!!(fixture.event&&compact),body,price:parsed.value,solo:parsed.solo,date:stamp.date,category,selection,altered});
  }
@@ -249,13 +322,32 @@ function collect(rows,baseDate,events){
    units.splice(i--,1);
   }
  }
+ // Resolve a multi-line heading before deciding where one selection ends.
+ // A label such as "Remates [jugador] y suplente" modifies the following line.
+ for(let i=0;i<units.length;i++){
+  const u=units[i];
+  if(u.event||!(isHeader(u.body)||isHeader(u.src.text)))continue;
+  const span=[u];
+  let j=i+1;
+  while(j<i+3&&anonymousName(units[j])&&!units[j].price&&!(units[j].src.gap>1.7)&&
+   !/^(?:handicap|doble)/.test(strip(u.body)))span.push(units[j++]);
+  const pick=units[j];
+  if(!pick||pick.event||!(pick.selection||signedLine.test(pick.body))||pick.src.gap>2.5)continue;
+  if(!direction.test(strip(pick.body))&&!signedLine.test(pick.body)&&!choice.test(strip(pick.body))&&!/\bempate\b/.test(strip(pick.body)))continue;
+  if(span.length>1){
+   u.body=span.map(x=>x.body).join(' ');
+   u.src=mergedRow(span.map(x=>x.src),u.body);
+   units.splice(i+1,span.length-1);
+  }
+  u.category=true;u.selection=false;
+ }
  alignNames(units,events);
  // A run of detached prices has lost the alignment of the page. Do not zip it to events by index.
  for(let i=0;i<units.length;i++){
   const row=units[i];
   if(row.solo&&(units[i-1]?.solo||units[i+1]?.solo))row.detached=true;
  }
- return {units,total,expected,notes};
+ return {units,total,expected,notes,countsGroups};
 }
 const meaningful=group=>group.some(r=>r.event||r.selection||r.price||r.category);
 function partition(units,order){
@@ -346,6 +438,7 @@ function gather(units,order,expected){
    if(/^total\s+[12]\s+\(?\d/i.test(market))issues.push('Confirma que el número de equipo coincide con el orden de los rivales.');
    if(contributors.some(x=>/\d[.,]\d\d[.,]\d\d|[\d][’']\d/.test(x.src.text)))issues.push('Hay cifras muy juntas. Revisa la separación de línea y cuota.');
    if(inferred)issues.push('Los rivales aparecen sin separador. Comprueba sus nombres y el orden.');
+   if(anchor?.src.unclearPrice)issues.push('El número '+anchor.src.unclearPrice+' aparece sin decimal. Verifica la cuota en la imagen.');
    if(!event)issues.push('No encontré los dos rivales en este bloque.');
    if(!market)issues.push('No pude leer el mercado junto a este partido.');
    if(direction.test(strip(market))&&!/\d/.test(market))issues.push('Falta la cifra de la línea. Comprueba que no esté en el campo de cuota.');
@@ -361,7 +454,7 @@ function gather(units,order,expected){
    if(!inferred&&!selected&&market&&!body.some(u=>/^ambos |^btts/.test(strip(u.body)))&&!body.some(u=>event&&strip(event).includes(strip(u.body))))issues.push('Confirma que la selección esté completa.');
    if(market.length>240||event.length>180)issues.push('Hay demasiadas palabras. Recorta solo esta selección.');
    if(body.length>3)issues.push('Pueden haberse unido dos mercados.');
-   const box=sliceFor(contributors);
+   const box=sliceFor(groupLegs.length&&body.length?body.concat(amounts):contributors);
    const item={event,market,price,...(dates[0]?{date:dates[0].date}:{}),issues,box};
    groupLegs.push(item);
    score+=(event?4:-7)+(market?2:-5)+(selected?3:0)+(priceValue(price)?3:0)-issues.length*1.7;
@@ -375,18 +468,43 @@ function gather(units,order,expected){
    if(item.detached){loose.push(item.price);continue}
    const separate=item.body&&parts.length&&(
     selected&&item.selection&&!item.category&&!(parts.length===1&&/^(?:ambos|btts)/.test(strip(parts[0].body))&&choice.test(strip(item.body)))||
-    selected&&amounts.length&&(item.price||item.category&&data[idx+1]?.selection||item.src.gap>=1.8)||
+    selected&&item.category&&data[idx+1]?.selection||
+    selected&&amounts.length&&(item.price||item.src.gap>=1.8)||
     item.price&&amounts.length&&parts.some(p=>p.body)&&item.category);
    if(separate)finish();
    if(item.body)parts.push(item);
    if(item.price)amounts.push(item);
-   selected||=!!item.selection;
+   selected||=!!item.selection||!!(event&&parts.length===2&&parts[0].category&&
+    /^(?:1x2|ganador|victoria|moneyline)/.test(strip(parts[0].body))&&
+    event.split(vs).some(name=>pairKey(name)===pairKey(item.body)));
   }
   finish();
   if(anchor&&!groupLegs.length){
    groupLegs.push({event,market:'',price:'',issues:['Falta la selección de este partido.'],box:sliceFor([anchor]),...(dates[0]?{date:dates[0].date}:{})});score-=7;
   }
-  if(groupLegs.length>1&&event){
+  const badge=anchor?.src.badge;
+  const size=badge?.size||0;
+  const offers=data.filter(u=>u.price&&!u.detached);
+  // A quote on a match header covers the whole builder. Never assign it to
+  // the first market or multiply it for every selection in the card.
+  const shared=offers.length===1&&(offers[0]===anchor&&!anchor.body||
+    badge&&offers[0].solo&&!(offers[0].src.gap>2.25));
+  if(event&&(groupLegs.length>1||size>1)&&(shared||(badge||anchor?.src.unclearPrice)&&!offers.length)){
+   const bundle={price:shared?offers[0].price:'',size};
+   for(const leg of groupLegs){
+    leg.market=leg.market
+     .replace(/^Total de (goles|puntos|c[oó]rners|juegos|sets)(.*?) ((?:M[aá]s|Menos) de \d+(?:[.,]\d+)?)$/i,'$3 $1$2')
+     .replace(/^(Doble (?:oportunidad|posibilidad)) /i,'$1 · ')
+     .replace(/^((?:remates|tiros|disparos) .+) ((?:M[aá]s|Menos) de \d+(?:[.,]\d+)?)$/i,'$1 · $2');
+    leg.price='';leg.bundle=bundle;
+    leg.issues=leg.issues.filter(x=>!x.startsWith('Falta una cuota'));
+    if(size&&size!==groupLegs.length)leg.issues.push('El grupo indica '+size+' selecciones. Encontré '+groupLegs.length+'. Revisa el recorte.');
+    if(!bundle.price)leg.issues.push('No se distingue la cuota conjunta del partido.');
+    if(!badge&&leg===groupLegs[0])leg.issues.push('Confirma que la cuota de la cabecera corresponde a todo el grupo.');
+   }
+   score+=(groupLegs.length-1)*(shared?4.7:1.7);
+   if(size)score+=size===groupLegs.length?4:-8*Math.abs(size-groupLegs.length);
+  }else if(groupLegs.length>1&&event){
    for(const leg of groupLegs)leg.issues.push('Hay varias selecciones bajo el mismo partido. Confirma el rival.');
    score-=(groupLegs.length-1)*3;
   }
@@ -394,6 +512,24 @@ function gather(units,order,expected){
  }
  if(expected)score-=Math.abs(legs.length-expected)*7;
  return {legs,unassigned:loose,order,score:score-loose.length*2};
+}
+// A shared object identifies one physical header, even for two cards with the same teams.
+export function ticketPrice(legs){
+ if(!legs.length)return null;
+ let product=1;
+ const groups=new Set();
+ for(const l of legs){
+  if(l.bundle){
+   if(groups.has(l.bundle))continue;
+   const rows=legs.filter(x=>x.bundle===l.bundle);
+   if(l.bundle.size&&rows.length!==l.bundle.size||rows.some(x=>x.event!==l.event||x.date!==l.date||!x.market||x.price))return null;
+   groups.add(l.bundle);
+  }
+  const price=priceValue(l.bundle?l.bundle.price:l.price);
+  if(!price)return null;
+  product*=price;
+ }
+ return Number.isFinite(product)?product:null;
 }
 export function inspectTicket(input,baseDate='',mode='auto',events=[]){
  const rows=typeof input==='string'?input.slice(0,12000).split(/\r?\n/).map(text=>({text})):input.slice(0,300);
@@ -404,12 +540,29 @@ export function inspectTicket(input,baseDate='',mode='auto',events=[]){
   for(const l of legs)l.issues.push('Confirma que la selección pertenece al boleto.');
   return {legs,notes,total:'',expected:0,unassigned:columns.flatMap(c=>c.unassigned),order:mode,rank:columns.reduce((a,c)=>a+c.rank,0)/2};
  }
- const {units,total,expected,notes}=collect(rows,baseDate,events);
+ const {units,total,expected:counter,notes,countsGroups}=collect(rows,baseDate,events);
+ let expected=countsGroups?0:counter;
  const up=gather(units,'top',expected),down=gather(units,'bottom',expected);
  const cards=mode==='auto'?byCard(units,expected):null;
  const picked=cards||(mode==='bottom'||mode==='auto'&&down.score>up.score?down:up);
  const {legs,unassigned}=picked;
- if(legs.length===1&&!legs[0].price&&total&&!unassigned.length&&expected<=1){
+ if(countsGroups){
+  const bets=new Set(legs.map(l=>l.bundle||l)).size;
+  if(!legs.some(l=>l.bundle))expected=counter;
+  else if(bets!==counter){
+   notes.push('El encabezado indica '+counter+' grupos y se leyeron '+bets+'. Revisa si falta algún partido.');
+   for(const l of legs)l.issues.push('Comprueba el número de grupos del boleto.');
+  }
+  picked.score-=Math.abs(counter-bets)*7;
+ }
+ const single=legs[0]?.bundle;
+ if(single&&!single.price&&total&&priceValue(total)&&!unassigned.length&&
+    (countsGroups?counter===1:!expected||expected===legs.length)&&
+    legs.every(l=>l.bundle===single)&&(!single.size||single.size===legs.length)){
+  single.price=total;
+  for(const leg of legs)leg.issues=leg.issues.filter(s=>!s.startsWith('No se distingue la cuota conjunta'));
+ }
+ if(legs.length===1&&!legs[0].bundle&&!legs[0].price&&total&&!unassigned.length&&expected<=1){
   legs[0].price=total;
   legs[0].issues=legs[0].issues.filter(s=>!s.startsWith('Falta una cuota'));
  }
@@ -421,28 +574,26 @@ export function inspectTicket(input,baseDate='',mode='auto',events=[]){
  }
  if(unassigned.length)notes.push('Hay cuotas sueltas. No se asignaron por orden para evitar cruces entre partidos.');
  if(legs.length&&expected&&legs.length!==expected)notes.push('El número de selecciones no coincide con el encabezado.');
- if(total&&legs.length&&legs.every(l=>priceValue(l.price))){
-  const product=legs.reduce((a,l)=>a*priceValue(l.price),1);
-  if(Math.abs(Number(total)-product)>Math.max(.02,product*.015))picked.score-=5;else picked.score+=4;
- }
- if(total&&legs.length>1&&legs.every(l=>priceValue(l.price))){
-  const product=legs.reduce((v,l)=>v*priceValue(l.price),1);
+ const product=ticketPrice(legs);
+ if(total&&product){
   if(Math.abs(Number(total)-product)>Math.max(.02,product*.015)){
+   picked.score-=5;
    for(const l of legs)l.issues.push('El producto difiere de la cuota total. Verifica el precio.');
-  }
+  }else picked.score+=4;
  }
  const keys=legs.map(l=>strip(l.event)+'|'+strip(l.market));
  for(const [i,l] of legs.entries()){
+  if(/\b(suplente|sustituto|reemplazo)\b/.test(strip(l.market)))l.issues.push('La condición incluye al sustituto. Confirma la regla del boleto.');
   if(l.event&&l.market&&keys.indexOf(keys[i])!==i)l.issues.push('La selección aparece repetida. Comprueba si la captura la incluye dos veces.');
   l.issues=[...new Set(l.issues)];
  }
  const size=expected||Math.max(1,legs.length);
- const rank=picked.score/size+Math.min(3,legs.filter(l=>l.market&&l.event&&priceValue(l.price)).length)*.6;
+ const rank=picked.score/size+Math.min(3,legs.filter(l=>l.market&&l.event&&priceValue(l.bundle?.price||l.price)).length)*.6;
  return {...picked,rank,total,expected,notes};
 }
 export function parseTicket(text,baseDate=''){
  const {legs,total,expected}=inspectTicket(text,baseDate);
- return {legs:legs.map(({event,market,price,date})=>({event,market,price,...(date?{date}:{})})),total,expected};
+ return {legs:legs.map(({event,market,price,date,bundle})=>({event,market,price,...(date?{date}:{}),...(bundle?{bundle}:{})})),total,expected};
 }
 // Each OCR pass is a whole proposal. Never mix a price in one pass with another pass's fixture.
 export function chooseScan(passes,baseDate='',mode='auto',events=[]){
@@ -450,7 +601,7 @@ export function chooseScan(passes,baseDate='',mode='auto',events=[]){
   const outcome=inspectTicket(p.rows,baseDate,mode,events);
   return {...outcome,source:p,rank:outcome.legs.length?outcome.rank+(p.confidence||0)/130:-1000};
  }).sort((a,b)=>b.rank-a.rank);
- const signature=l=>[pairKey(l.event),pairKey(l.market),Number(l.price)||0].join('|');
+ const signature=l=>[pairKey(l.event),pairKey(l.market),Number(l.bundle?.price||l.price)||0].join('|');
  for(const a of candidates){
   const signatures=a.legs.map(signature);
   if(!signatures.length)continue;
@@ -462,10 +613,22 @@ export function chooseScan(passes,baseDate='',mode='auto',events=[]){
  candidates.sort((a,b)=>b.rank-a.rank);
  const first=candidates[0];
  if(!first)return;
- const otherCount=candidates.slice(1).find(c=>c.legs.length>first.legs.length&&c.legs.every(l=>l.event&&l.market));
+ // A pass that splits headings from their values can report twice as many
+ // rows. Only a comparable, coherent read should challenge the selected count.
+ const grouped=first.legs.some(l=>l.bundle);
+ const otherCount=candidates.slice(1).find(c=>{
+  if(c.legs.length<=first.legs.length||!c.legs.every(l=>l.event&&l.market))return false;
+  if(c.expected===c.legs.length)return true;
+  if(c.rank<=first.rank-2.5)return false;
+  if(!grouped)return true;
+  const confirmed=candidates.some(b=>b!==c&&b.legs.length===c.legs.length&&
+    b.legs.every((leg,i)=>signature(leg)===signature(c.legs[i])));
+  const complete=c.legs.every(l=>l.bundle?.size&&l.bundle.size===c.legs.filter(other=>other.bundle===l.bundle).length);
+  return confirmed||complete;
+ });
  if(otherCount&&(!first.expected||first.expected!==first.legs.length)){
   first.notes.push('La segunda lectura encontró '+otherCount.legs.length+' filas. Comprueba si falta alguna antes de analizar.');
-  if(!first.expected)first.expected=otherCount.legs.length;
+  if(!first.expected&&(!grouped||otherCount.expected))first.expected=otherCount.legs.length;
  }
  const digits=s=>(s.match(/[+-]?\d+(?:[.,]\d+)?/g)||[]).map(d=>Number(dots(d))).join('|');
  for(const leg of first.legs){
@@ -479,7 +642,8 @@ export function chooseScan(passes,baseDate='',mode='auto',events=[]){
    if(near.length!==1)continue;
    const alt=near[0];
    if(leg.event&&alt.event&&pairKey(leg.event)!==pairKey(alt.event))leg.issues.push('Las lecturas difieren en los rivales. Comprueba los nombres.');
-   if(leg.price&&alt.price&&Number(leg.price)!==Number(alt.price))leg.issues.push('Las lecturas difieren en la cuota. Verifica '+leg.price+' frente a '+alt.price+'.');
+   const price=leg.bundle?.price||leg.price,alternate=alt.bundle?.price||alt.price;
+   if(price&&alternate&&Number(price)!==Number(alternate))leg.issues.push('Las lecturas difieren en la cuota. Verifica '+price+' frente a '+alternate+'.');
    if(digits(leg.market)&&digits(alt.market)&&digits(leg.market)!==digits(alt.market))leg.issues.push('Las lecturas difieren en la línea. Comprueba el número.');
    if(direction.test(strip(leg.market))&&direction.test(strip(alt.market))&&/\b(menos|under)\b/.test(strip(leg.market))!==/\b(menos|under)\b/.test(strip(alt.market)))leg.issues.push('Confirma si pide más o menos.');
   }

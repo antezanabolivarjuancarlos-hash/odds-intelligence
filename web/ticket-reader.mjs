@@ -1,4 +1,4 @@
-import {packedImage,restoreBands} from './ticket-bands.mjs';
+import {packedImage,restoreBands,symbolFilter} from './ticket-bands.mjs';
 import {fullPage,spatialRows} from './ticket-layout.mjs';
 // The client sends no image or extracted text. Only the OCR runtime and vocabulary are downloaded.
 const base=new URL('/ocr/',location.origin).href;
@@ -80,7 +80,8 @@ function prepare(canvas){
   bg[y]=hist.indexOf(Math.max(...hist))*8+4;
   if(bg[y]<122)dark++;
  }
- return adaptive=>{
+ const symbol=symbolFilter(v,w,h);
+ function draw(adaptive){
   const data=ctx.createImageData(w,h),p=data.data;
   for(let y=0;y<h;y++){
    const inverse=adaptive?bg[y]<122:dark>h/2;
@@ -92,7 +93,8 @@ function prepare(canvas){
    }
   }
   ctx.putImageData(data,0,0);
- };
+ }
+ return {draw,symbol};
 }
 function check(signal){if(signal.aborted)throw new DOMException('Cancelado','AbortError')}
 export const acceptsImage=f=>f&&f.size>0&&f.size<=15*1024*1024&&(/^image\/(png|jpe?g|webp|bmp|avif|heic|heif)$/i.test(f.type)||(!f.type||f.type==='application/octet-stream')&&/\.(png|jpe?g|webp|bmp|avif|heic|heif)$/i.test(f.name));
@@ -107,11 +109,12 @@ export async function scanTicket(file,signal,onProgress,region=fullPage){
   onProgress('Preparando la captura…',3);
   try{canvas=await imageCanvas(file,region)}catch(err){throw Error(err.name==='EncodingError'?'No pude abrir la imagen. Prueba con una captura PNG o JPG.':err.message)}
   check(signal);
+  const {draw,symbol}=prepare(canvas);
   if(typeof window.TextDetector==='function'){
    try{
     const boxes=await deadline(new window.TextDetector().detect(canvas),3800,signal);
     const tsv=boxes.map(({rawValue,boundingBox:b})=>[5,1,1,1,1,1,b.x,b.y,b.width,b.height,75,rawValue.replace(/\s+/g,' ')].join('\t')).join('\n');
-    record(spatialRows(tsv,canvas.width,canvas.height,region),75,'Lector del dispositivo');
+    record(spatialRows(tsv,canvas.width,canvas.height,region,symbol),75,'Lector del dispositivo');
    }catch{check(signal)}
   }
   onProgress('Cargando el lector en este dispositivo…',8);
@@ -144,7 +147,6 @@ export async function scanTicket(file,signal,onProgress,region=fullPage){
    onProgress('Iniciando el lector de respaldo…',10);
    try{worker=await connect(true)}catch{check(signal);throw error()}
   }
-  const draw=prepare(canvas);
   for(pass=0;pass<3;pass++){
    check(signal);
    let packed;
@@ -154,7 +156,7 @@ export async function scanTicket(file,signal,onProgress,region=fullPage){
     await deadline(worker.setParameters({tessedit_pageseg_mode:pass?'6':'11',preserve_interword_spaces:'1',user_defined_dpi:'240'}),9000,signal);
     const {data}=await deadline(worker.recognize(packed?.canvas||canvas,{},{text:true,tsv:true}),55000,signal);
     const tsv=packed?restoreBands(data.tsv||'',packed.placements):data.tsv;
-    const rows=spatialRows(tsv,canvas.width,canvas.height,region);
+    const rows=spatialRows(tsv,canvas.width,canvas.height,region,symbol);
     if(!rows.length&&!packed)for(const line of String(data.text||'').split('\n'))if(line.trim())rows.push({text:line.trim()});
     record(rows,data.confidence,['Vista general','Por renglones','Contraste natural'][pass]);
    }catch(err){check(signal);if(pass===2&&!passes.length)throw err}

@@ -182,3 +182,20 @@
 #boleto .bt-swap .bt-flex{align-items:flex-end}
 #boleto .bt-swap button{border-color:var(--lilac);color:#deccff}
 @media(max-width:600px){#boleto .bt-swap button{width:100%}}
+#boleto .bt-bundle{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.5rem 1rem;align-items:center;padding:.85rem;margin-bottom:.8rem;border:1px solid #547849;border-radius:.7rem;background:#192c2c}
+#boleto .bt-bundle strong{display:block;margin-top:.35rem;overflow-wrap:anywhere}
+#boleto .bt-bundle small,#boleto .bt-quoted b{color:var(--lime)}
+#boleto .bt-bundle p{font-size:.86rem;margin:0}
+#boleto .bt-bundle label{max-width:9.2rem}
+#boleto .bt-bundle input{color:var(--lime);font-variant-numeric:tabular-nums;font-weight:700}
+#boleto .bt-bundle button{font-size:.85rem;min-height:36px}
+#boleto .bt-shared textarea{field-sizing:content;min-height:3rem;resize:vertical;line-height:1.35}
+#boleto .bt-quoted{margin-top:.8rem;text-align:right}
+@media(min-width:1051px){#boleto .bt-shared{grid-template-columns:minmax(145px,1fr) minmax(160px,1fr) 1.7fr 2.4fr}}
+@media(max-width:1050px){#boleto .bt-shared{grid-template-columns:repeat(2,minmax(0,1fr))}#boleto .bt-shared .bt-wide{grid-column:1/-1;grid-row:auto}}
+@media(max-width:780px){
+ #boleto .bt-bundle{grid-template-columns:1fr 1fr;padding:.7rem;gap:.65rem}
+ #boleto .bt-bundle div,#boleto .bt-bundle p{grid-column:1/-1}
+ #boleto .bt-bundle button{grid-column:2;grid-row:2;align-self:end;min-height:44px}
+ #boleto .bt-bundle p,#boleto .bt-quoted{text-align:left}
+}

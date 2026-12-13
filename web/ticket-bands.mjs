@@ -27,6 +27,31 @@ export function restoreBands(tsv,placements){
   return f.join('\t');
  }).filter(Boolean).join('\n');
 }
+// An OCR engine frequently reads solid shirts and the coloured nodes of a
+// vertical connector as short words. Check the pixels inside the actual word
+// box, before reducing the screenshot to greyscale. Keep names and prices.
+export function symbolFilter(rgba,width,height){
+ return ({x0,x1,y0,y1,text})=>{
+  const w=x1-x0,h=y1-y0;
+  if(text.length>3||w<5||h<5||w>width*.086||w/h>1.85||w/h<.4||
+     /^(?:\d+([,.]\d+)?|1x2|[12]x|x[12]|bb|fc|cf|ac|cd|ud|sc|vs?\.?|ml|m[aá]s|de|del|al|s[ií]|no|nba|nfl|pts|gol|set)$/i.test(text))return false;
+  let ink=0,n=0,backdrop=0,edges=0;
+  const colourful=k=>Math.max(rgba[k],rgba[k+1],rgba[k+2])-Math.min(rgba[k],rgba[k+1],rgba[k+2])>58;
+  const step=Math.max(1,Math.floor(Math.min(w,h)/30));
+  for(let y=Math.max(0,Math.floor(y0));y<Math.min(height,y1);y+=step){
+   for(const x of [Math.floor(x0)-3,Math.ceil(x1)+3]){
+    if(x<0||x>=width)continue;
+    if(colourful((y*width+x)*4))backdrop++;
+    edges++;
+   }
+   for(let x=Math.max(0,Math.floor(x0));x<Math.min(width,x1);x+=step){
+    if(colourful((y*width+x)*4))ink++;
+    n++;
+   }
+  }
+  return n>0&&edges>0&&ink/n>.39&&backdrop/edges<.35;
+ };
+}
 export function packedImage(source){
  const w=source.width,h=source.height;
  const cx=source.getContext('2d',{willReadFrequently:true});
