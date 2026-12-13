@@ -946,3 +946,71 @@ console.log('Chat del partido · preguntas dobles, seguimiento, precios, sedes, 
  stop.start();await entered;stop.close();const silent=wakes;late();await Promise.resolve();assert.equal(wakes,silent);
  console.log('Picks VIP · cuatro deportes, precios, filtros, jugadores, caducidad, lotes, cancelación y respuestas parciales verificados.');
 }
+{
+ // Synthetic request identities and an isolated bucket. No live logins or payments.
+ const {default:worker}=await import('./worker.mjs');
+ const {createHash}=await import('node:crypto');
+ const ref=id=>createHash('sha256').update(id).digest('hex');
+ const accountKey=id=>'accounts/'+ref(id)+'/trial';
+ const old=new Date(Date.now()-72*3600000);
+ const records=new Map(['creator','expired'].map(id=>[accountKey(id),{uploaded:old}]));
+ const writes=[];
+ const bucket={
+  head:async key=>records.get(key)||null,
+  put:async(key,value,opts)=>{
+   assert.equal(opts.onlyIf.etagDoesNotMatch,'*');
+   if(records.has(key))return null;
+   writes.push(key);
+   const entry={uploaded:new Date(),customMetadata:opts.customMetadata};
+   records.set(key,entry);return entry;
+  }
+ };
+ const invite='owner@example.test';
+ const env={BUCKET:bucket,JC_OWNER_EMAIL:invite,JC_PAID_ACCOUNT_REFS:ref('subscriber')};
+ const call=(path,id,mail,method='GET',cfg=env)=>worker.fetch(new Request('https://app.test'+path,
+  {method,headers:{Origin:'https://app.test',...(id?{'oai-authenticated-user-id':id}:{}),...(mail?{'oai-authenticated-user-email':mail}:{})}}),cfg);
+ const state=async(id,mail,cfg)=>(await (await call('/api/access',id,mail,'GET',cfg)).json()).state;
+ assert.equal(await state(null,invite),'anonymous');
+ assert.equal(await state('creator',null),'expired');
+ assert.equal(await state('expired','client@example.test'),'expired');
+ assert.equal(await state('new','reader@example.test'),'new');
+ assert.equal(await state('subscriber','client@example.test'),'paid');
+ assert.equal(writes.length,0);
+ const login=await (await call('/')).text();
+ assert.match(login,/signin-with-chatgpt\?return_to=%2F/);
+ assert.doesNotMatch(login,/48 horas|owner@example|Empezar mis dos/);
+ assert.deepEqual(await Promise.all([state('creator',invite.toUpperCase()),state('creator',invite)]),['owner','owner']);
+ assert.equal(writes.length,1);assert.ok(writes[0].startsWith('access/creator/'));
+ assert.ok(!writes[0].includes(invite));
+ assert.equal(records.get(accountKey('creator')).uploaded,old);
+ // A fresh worker, a new device or a changed contact address keeps the same ID.
+ const fresh={...env,BUCKET:{...bucket}};
+ assert.equal(await state('creator',null,fresh),'owner');
+ assert.equal(await state('creator','updated@example.test',fresh),'owner');
+ assert.equal(await state('expired',invite,fresh),'expired');
+ assert.equal(await state('subscriber',invite),'paid');
+ const profile=await call('/acceso','creator',invite);
+ assert.match(profile.headers.get('Cache-Control'),/no-store/);
+ const profileText=await profile.text();
+ assert.match(profileText,/Acceso de creador/);assert.match(profileText,/Abrir cartelera/);
+ assert.doesNotMatch(profileText,/48 horas|vence|prueba gratuita|owner@example|Empezar mis dos/);
+ assert.deepEqual(await (await call('/api/access','creator',invite)).json(),{state:'owner'});
+ assert.equal((await call('/acceso','creator',invite,'POST')).status,303);
+ assert.equal((await call('/ocr/other.js','creator',invite)).status,404);
+ assert.equal((await call('/ocr/other.js','expired','client@example.test')).status,403);
+ assert.equal((await call('/ocr/other.js',null,invite)).status,401);
+ assert.equal(writes.length,1);
+ assert.equal((await call('/acceso','new','reader@example.test','POST')).status,303);
+ assert.equal(await state('new','reader@example.test'),'active');
+ assert.equal(records.get(accountKey('new')).uploaded.getTime()+48*3600000,(await (await call('/api/access','new')).json()).until);
+ assert.equal((await call('/acceso','expired','client@example.test','POST')).status,200);
+ assert.equal(await state('expired','client@example.test'),'expired');
+ assert.equal(writes.length,2);
+ assert.equal(await state('creator',invite,{BUCKET:bucket}),'expired');
+ assert.equal(await state('creator',invite,{...env,JC_OWNER_ACCOUNT_REF:'invalid'}),'expired');
+ assert.equal(await state('creator',null,{JC_OWNER_ACCOUNT_REF:ref('creator')}),'owner');
+ const broken={...env,BUCKET:{head:async()=>null,put:async()=>{throw Error('unavailable')}}};
+ assert.equal(await state('unlinked',invite,broken),'error');
+ assert.equal(await state('subscriber',invite,broken),'paid');
+ console.log('Acceso · creador con prueba vencida, alta única, identidad estable, 48 horas de clientes, pago, sesión anónima y errores verificados.');
+}

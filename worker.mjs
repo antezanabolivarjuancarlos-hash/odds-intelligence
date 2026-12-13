@@ -237,22 +237,76 @@ async function regionalLines(u,env){
 }
 
 const trialDuration=48*3600000;
+const hasAccess=state=>['owner','paid','active'].includes(state);
+const ownerCache=new WeakMap();
+const normalizeMail=value=>String(value||'').trim().toLowerCase();
+async function accountDigest(value){
+ const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
+ return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+}
+
+// The hosted sign-in supplies identity. A private invitation can bind once to
+// exactly one site-scoped user ID. The browser cannot select or change the role.
+async function isOwner(request,env,account){
+ const fixed=String(env.JC_OWNER_ACCOUNT_REF||'').trim();
+ if(fixed)return /^[0-9a-f]{64}$/.test(fixed)&&fixed===account;
+ const invite=normalizeMail(env.JC_OWNER_EMAIL);
+ if(!/^[^\s,@]+@[^\s,@]+\.[^\s,@]+$/.test(invite)||!env.BUCKET)return false;
+ const key='access/creator/'+await accountDigest('creator-v1/'+invite);
+ const cached=ownerCache.get(env.BUCKET);
+ if(cached?.key===key&&cached.until>Date.now())return cached.account===account;
+ let binding=await env.BUCKET.head(key);
+ if(!binding&&normalizeMail(request.headers.get('oai-authenticated-user-email'))===invite){
+  // Conditional creation is atomic even on concurrent sign-ins. Read back
+  // the actual winner, including when the conditional write was declined.
+  await env.BUCKET.put(key,'1',{onlyIf:{etagDoesNotMatch:'*'},customMetadata:{account}});
+  binding=await env.BUCKET.head(key);
+  if(!binding?.customMetadata?.account)throw Error('No se pudo verificar el vínculo de la cuenta.');
+ }
+ const linked=binding?.customMetadata?.account;
+ if(!/^[0-9a-f]{64}$/.test(linked||''))return false;
+ ownerCache.set(env.BUCKET,{key,account:linked,until:Date.now()+60000});
+ return linked===account;
+}
+
 function accessPage(status){
  const signed=status.state!=='anonymous';
- const msg={paid:'Tu cuenta tiene acceso habilitado.',anonymous:'Inicia sesión para comenzar tu prueba gratuita de 48 horas.',new:'Activa tu prueba gratuita. Las 48 horas empiezan cuando pulses el botón.',active:'Tu acceso vence el '+new Date(status.until||0).toLocaleString('es-BO',{timeZone:'America/La_Paz'})+' (Bolivia).',expired:'Tu prueba de 48 horas terminó. El análisis está restringido para esta cuenta.',error:'No se pudo comprobar el acceso. Intenta de nuevo.'}[status.state];
- const action=!signed?'<a href="/signin-with-chatgpt?return_to=%2Facceso" target="_top">Iniciar sesión</a>':['active','paid'].includes(status.state)?'<a href="/">Abrir cartelera</a>':status.state==='new'?'<form method="post" action="/acceso"><button>Empezar mis dos días gratis</button></form>':'';
- return new Response('<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Mi acceso · Analista J.C.</title><link rel="stylesheet" href="/style.css"><main class="access"><h1>Analista J.C.</h1><article class="panel"><h2>Mi acceso</h2><p>'+msg+'</p>'+action+(status.account?'<p>Referencia de cuenta</p><code style="overflow-wrap:anywhere">'+status.account+'</code>':'')+'</article></main></html>',{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'private, no-store','Vary':'Cookie'}});
+ const owner=status.state==='owner';
+ const msg={
+  owner:'Acceso permanente desde cualquier dispositivo con tu cuenta de ChatGPT.',
+  paid:'Tu cuenta tiene acceso habilitado.',
+  anonymous:'Inicia sesión con ChatGPT para abrir tu cuenta.',
+  new:'Activa tu prueba gratuita. Las 48 horas empiezan cuando pulses el botón.',
+  active:'Tu acceso vence el '+new Date(status.until||0).toLocaleString('es-BO',{timeZone:'America/La_Paz'})+' (Bolivia).',
+  expired:'Tu prueba de 48 horas terminó. El análisis está restringido para esta cuenta.',
+  error:'No se pudo comprobar el acceso. Intenta de nuevo.'
+ }[status.state];
+ const action=!signed?'<a href="/signin-with-chatgpt?return_to=%2F" target="_top">Iniciar sesión con ChatGPT</a>':
+  hasAccess(status.state)?'<a href="/">Abrir cartelera</a>':
+  status.state==='new'?'<form method="post" action="/acceso"><button>Empezar mis dos días gratis</button></form>':
+  status.state==='error'?'<a href="/">Reintentar</a>':'';
+ const signout=signed?'<p><a class="switch-account" href="/signout-with-chatgpt?return_to=%2F" target="_top">Cambiar de cuenta</a></p>':'';
+ const reference=status.account?'<details><summary>Referencia de cuenta</summary><code style="overflow-wrap:anywhere">'+status.account+'</code></details>':'';
+ const title=owner?'Acceso de creador':'Mi acceso';
+ return new Response('<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'+title+' · Analista J.C.</title><link rel="stylesheet" href="/style.css"><main class="access"><h1>Analista J.C.</h1><article class="panel"><h2>'+title+'</h2><p>'+msg+'</p>'+action+signout+reference+'</article></main></html>',{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'private, no-store','Vary':'Cookie'}});
 }
 async function trialAccess(request,env,start=false){
- const id=request.headers.get('oai-authenticated-user-id');if(!id)return {state:'anonymous'};
+ const id=request.headers.get('oai-authenticated-user-id')?.trim();
+ if(!id)return {state:'anonymous'};
  try{
-  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(id));
-  const account=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
-  if(String(env.JC_PAID_ACCOUNT_REFS||'').split(',').some(k=>k.trim()===account))return {state:'paid',account};
+  const account=await accountDigest(id);
+  const paid=String(env.JC_PAID_ACCOUNT_REFS||'').split(',').some(k=>k.trim()===account);
+  try{
+   if(await isOwner(request,env,account))return {state:'owner'};
+  }catch{
+   // Binding errors never create a new privilege or consume the owner's trial.
+   if(!paid&&normalizeMail(env.JC_OWNER_EMAIL)===normalizeMail(request.headers.get('oai-authenticated-user-email')))return {state:'error'};
+  }
+  if(paid)return {state:'paid',account};
   const key='accounts/'+account+'/trial';
   let record=await env.BUCKET.head(key);
   if(!record&&start){await env.BUCKET.put(key,'1',{onlyIf:{etagDoesNotMatch:'*'}});record=await env.BUCKET.head(key)}
-  if(!record)return {state:'new'};
+  if(!record)return {state:'new',account};
   const until=new Date(record.uploaded).getTime()+trialDuration;
   if(!Number.isFinite(until))return {state:'error'};
   return {state:Date.now()<until?'active':'expired',until,account};
@@ -291,7 +345,7 @@ export default {async fetch(request,env){
   const start=path==='/acceso'&&request.method==='POST';
   if(start&&request.headers.get('Origin')!==u.origin)return reply({},403);
   const access=await trialAccess(request,env,start);
-  const permitted=['active','paid'].includes(access.state);
+  const permitted=hasAccess(access.state);
   if(start&&permitted)return Response.redirect(u.origin+'/',303);
   if(path==='/api/access')return reply(access);
   if(path==='/acceso'||(!permitted&&['/','/index.html'].includes(path)))return accessPage(access);

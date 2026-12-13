@@ -6,6 +6,10 @@ Cartelera y análisis de fútbol, NBA, tenis y NFL, con horarios de Bolivia.
 
 La versión actual del código está en la rama **main**. El archivo ZIP incluido en el repositorio corresponde a una edición anterior. Para usar la app actualizada en el móvil, abre el enlace de arriba.
 
+## Acceso del creador
+
+Entra con la cuenta de ChatGPT propietaria de la app. El indicador **Creador** de la cabecera confirma el acceso sin vencimiento en tus dispositivos. Si el teléfono abre una cuenta distinta, selecciona **Cambiar de cuenta** en [Mi acceso](https://odds-intelligence-jc-lab.adaptableloom32.chatgpt.site/acceso). Las pruebas de 48 horas y las cuentas habilitadas de los clientes conservan sus plazos.
+
 ## Instalar en el móvil
 
 - **Android**. Abre el enlace en Chrome. En el menú ⋮ selecciona **Añadir a la pantalla principal** y confirma **Instalar** si aparece.

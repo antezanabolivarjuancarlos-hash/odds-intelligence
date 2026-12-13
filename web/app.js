@@ -380,4 +380,10 @@ async function syncLedger(){let failure=false;for(const p of store){if(!p.device
 async function restoreLedger(){try{let r=await fetch('api/ledger',{headers:deviceHeaders()});if(!r.ok)return;let items=await r.json();if(!Array.isArray(items))return;for(const p of items){let old=store.find(t=>t.id===p.id&&t.sport===p.sport&&t.index===p.index);if(!old)store.push({...p,deviceRecord:true,synced:String(p.result)});else if(old.result==null&&p.result!=null)Object.assign(old,p,{synced:String(p.result)})}saved();await syncLedger()}catch{}}
 restoreLedger();
 
-fetch('/api/access').then(r=>r.json()).then(a=>{if(a.state==='active')setTimeout(()=>location.replace('/acceso'),Math.max(0,a.until-Date.now()));else if(a.state!=='paid')location.replace('/acceso')}).catch(()=>{});
+fetch('/api/access',{cache:'no-store'}).then(r=>r.json()).then(a=>{
+ if(a.state==='owner'){
+  const link=document.querySelector('.accesslink');
+  if(link){link.textContent='Creador';link.title='Acceso permanente';link.setAttribute('aria-label','Creador · Acceso permanente')}
+ }else if(a.state==='active')setTimeout(()=>location.replace('/acceso'),Math.max(0,a.until-Date.now()));
+ else if(a.state!=='paid')location.replace('/acceso');
+}).catch(()=>{});
