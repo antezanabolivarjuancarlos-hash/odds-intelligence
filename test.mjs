@@ -111,12 +111,77 @@ import {validateLeague} from './web/validation.mjs';
 }
 {
  const {default:worker}=await import('./worker.mjs');
- const prefixes=[];
- const bucket={async head(){return {uploaded:new Date()}},async list({prefix}){prefixes.push(prefix);return {objects:[]}}};
- const req=key=>worker.fetch(new Request('https://test.invalid/api/ledger',{headers:{'oai-authenticated-user-id':'test',...(key?{'X-Pick-Device':key}:{})}}),{BUCKET:bucket});
- assert.equal((await req()).status,403);assert.equal(prefixes.length,0);
- for(const key of ['a','b','a'])assert.equal((await req(key.repeat(64))).status,200);
- assert.notEqual(prefixes[0],prefixes[1]);assert.equal(prefixes[0],prefixes[2]);
+ const {csvCell,mergeRecords}=await import('./web/historial.mjs');
+ const prefixes=[],items=new Map();
+ const bucket={
+  async head(){return {uploaded:new Date()}},
+  async list({prefix}){prefixes.push(prefix);return {objects:[...items.values()].filter(o=>o.key.startsWith(prefix))}},
+  async get(key){return items.get(key)},
+  async put(key,data,options){
+   assert.equal(options.onlyIf.etagDoesNotMatch,'*');
+   if(items.has(key))return null;
+   const row={key,json:async()=>JSON.parse(data),customMetadata:options.customMetadata};
+   items.set(key,row);return row;
+  }
+ };
+ const env={BUCKET:bucket},origin='https://test.invalid';
+ const call=(user,route,init={})=>worker.fetch(new Request(origin+route,{...init,headers:{
+  'oai-authenticated-user-id':user,Origin:origin,...init.headers
+ }}),env);
+ const scope=async user=>(await call(user,'/api/access')).headers.get('X-JC-Scope');
+ const a=await scope('alpha'),b=await scope('beta');
+ assert.match(a,/^[a-f0-9]{64}$/);
+ assert.notEqual(a,b);
+ assert.equal(a,await scope('alpha'));
+ const load=(user,marker)=>call(user,'/api/ledger',{headers:{'X-JC-Scope':marker}});
+ const send=(value,other={},user='alpha',marker=a)=>call(user,'/api/ledger',{method:'POST',headers:{
+  'X-JC-Scope':marker,'Content-Type':'application/json',...other
+ },body:typeof value==='string'?value:JSON.stringify(value)});
+ const pick={sport:'soccer',index:1,id:'fm-17',stamp:'2026-12-15T00:00:00.000Z',match:'Equipo A vs. Equipo B',price:1.5,choice:'Empate',book:'Muestra',p:0.6,result:null};
+ assert.equal((await call('alpha','/api/ledger')).status,403);
+ assert.equal((await call('alpha','/api/ledger',{headers:{'X-Pick-Device':'a'.repeat(64)}})).status,403);
+ assert.equal((await load('beta',a)).status,403);
+ assert.equal((await send(pick,{},'beta',a)).status,403);
+ assert.equal(prefixes.length,0);
+ assert.equal((await send(pick,{Origin:'https://other.invalid'})).status,403);
+ assert.equal((await send(pick,{'Sec-Fetch-Site':'same-site'})).status,403);
+ assert.equal((await send(pick,{'Content-Type':'text/plain'})).status,415);
+ assert.equal((await send('a'.repeat(3200))).status,413);
+ assert.equal((await send({})).status,400);
+ for(const bad of [{price:'1.5'},{p:'0.7'},{id:['a']},{book:4},{choice:'x'.repeat(181)},{result:5},{stamp:1}]){
+  assert.equal((await send({...pick,...bad})).status,400);
+ }
+ assert.equal(items.size,0);
+ assert.equal((await send({...pick,other:'omitted'})).status,200);
+ assert.deepEqual(await (await load('alpha',a)).json(),[pick]);
+ assert.deepEqual(await (await load('beta',b)).json(),[]);
+ assert.notEqual(prefixes[0],prefixes[1]);
+ assert.equal((await send({...pick,price:2,result:1})).status,200);
+ assert.equal((await send({...pick,result:-1})).status,200);
+ const history=await (await load('alpha',a)).json();
+ assert.equal(prefixes[0],prefixes[2]);
+ assert.deepEqual(history,[{...pick,result:.5}]);
+ assert.deepEqual(await (await load('beta',b)).json(),[]);
+ const local=[{...pick}];mergeRecords(local,history);mergeRecords(local,history);
+ assert.equal(local.length,1);assert.equal(local[0].result,.5);
+ assert.equal(csvCell(' =dato'),'"\' =dato"');assert.equal(csvCell('A "B"'),'"A ""B"""');assert.equal(csvCell(-1),'"-1"');
+ assert.equal((await call('alpha','/api/regional-lines',{method:'POST'})).status,405);
+ assert.equal((await call('alpha','/acceso',{method:'POST',body:'unexpected'})).status,400);
+ const profile=await call('alpha','/acceso');
+ assert.equal(profile.headers.get('X-Content-Type-Options'),'nosniff');
+ assert.match(profile.headers.get('Content-Security-Policy'),/object-src 'none'/);
+ assert.doesNotMatch(profile.headers.get('Content-Security-Policy').match(/script-src [^;]+/)[0],/unsafe-inline|'unsafe-eval'/);
+ assert.match(profile.headers.get('Cache-Control'),/private, no-store/);
+ assert.equal(profile.headers.get('Referrer-Policy'),'same-origin');
+ assert.match((await profile.text()),/Compartir app/);
+ const error=await worker.fetch(new Request(origin+'/api/ledger',{headers:{'oai-authenticated-user-id':'alpha','X-JC-Scope':a}}),
+  {BUCKET:{head:bucket.head,list(){throw Error('private diagnostic')}}});
+ assert.equal(error.status,503);assert.doesNotMatch(await error.text(),/diagnostic/);
+ for(let n=0;n<61;n++)await send(pick,{},'beta',b);
+ const limited=await send(pick,{},'beta',b);
+ assert.equal(limited.status,429);assert.equal(limited.headers.get('Retry-After'),'60');
+ assert.equal((await load('beta',b)).status,200);
+ console.log('Privacidad · historial separado por cuenta, cambio de sesión, escritura, errores y exportación verificados.');
 }
 
 import {archiveRows,feed,formView} from './web/field.mjs';
@@ -979,6 +1044,14 @@ console.log('Chat del partido · preguntas dobles, seguimiento, precios, sedes, 
  const login=await (await call('/')).text();
  assert.match(login,/signin-with-chatgpt\?return_to=%2F/);
  assert.doesNotMatch(login,/48 horas|owner@example|Empezar mis dos/);
+ assert.match(login,/Datos ficticios/);
+ assert.doesNotMatch(login,/Buscar clientes|data-copy|Deporte Total/);
+ for(const id of ['new','expired','subscriber']){
+  const view=await (await call('/acceso',id,'reader@example.test')).text();
+  assert.doesNotMatch(view,/Buscar clientes|data-copy|Deporte Total/);
+ }
+ assert.match(login,/Dos días gratis al activar/);
+ assert.equal((await call('/acceso',null,null,'POST')).headers.has('X-JC-Scope'),false);
  assert.deepEqual(await Promise.all([state('creator',invite.toUpperCase()),state('creator',invite)]),['owner','owner']);
  assert.equal(writes.length,1);assert.ok(writes[0].startsWith('access/creator/'));
  assert.ok(!writes[0].includes(invite));
@@ -992,6 +1065,7 @@ console.log('Chat del partido · preguntas dobles, seguimiento, precios, sedes, 
  const profile=await call('/acceso','creator',invite);
  assert.match(profile.headers.get('Cache-Control'),/no-store/);
  const profileText=await profile.text();
+ assert.match(profileText,/Buscar clientes/);assert.equal(profileText.match(/data-copy/g).length,5);
  assert.match(profileText,/Acceso de creador/);assert.match(profileText,/Abrir cartelera/);
  assert.doesNotMatch(profileText,/48 horas|vence|prueba gratuita|owner@example|Empezar mis dos/);
  assert.deepEqual(await (await call('/api/access','creator',invite)).json(),{state:'owner'});
@@ -1070,4 +1144,38 @@ console.log('Chat del partido · preguntas dobles, seguimiento, precios, sedes, 
  const unbeaten={category:'Equipo',key:'unbeaten',side:1,id:'x2'};
  assert.equal(decodeMarket(e,[unbeaten],legs[0].market).q.id,'x2');
  console.log('Escáner móvil · cinco mercados, dos cuotas conjuntas, iconos, renglones partidos y decimales dudosos verificados.');
+}
+{
+ const {personalLedger}=await import('./web/historial.mjs');
+ const original={window:globalThis.window,document:globalThis.document,fetch:globalThis.fetch};
+ const status={},retry={addEventListener(){}},picks=[];
+ let fail=true,saved=0;
+ try{
+  globalThis.window={addEventListener(){}};
+  globalThis.document={getElementById:id=>id==='history-status'?status:retry};
+  globalThis.fetch=async(url,opts)=>{
+   assert.equal(url,'/api/ledger');
+   assert.equal(opts.headers['X-JC-Scope'],'demo');
+   if(fail)throw Error('offline');
+   if(opts.method==='POST'){saved++;return Response.json({ok:true})}
+   return Response.json([]);
+  };
+  const sync=personalLedger(picks,()=>{},'demo');
+  await sync(true);
+  assert.equal(retry.hidden,false);
+  picks.push({result:null});
+  await sync();
+  assert.match(status.textContent,/sin guardar/);
+  fail=false;
+  await Promise.all([sync(),sync(),sync()]);
+  assert.equal(saved,1);
+  assert.equal(picks[0].synced,'null');
+  assert.equal(retry.hidden,true);
+  picks[0].result=-1;
+  await sync();assert.equal(saved,2);
+  assert.equal(picks[0].synced,'-1');
+  console.log('Historial móvil · fallo de conexión, reintento y guardados simultáneos verificados.');
+ }finally{
+  for(const [key,value] of Object.entries(original))if(value===undefined)delete globalThis[key];else globalThis[key]=value;
+ }
 }

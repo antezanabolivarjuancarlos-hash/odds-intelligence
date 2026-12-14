@@ -8,7 +8,7 @@ La versión actual del código está en la rama **main**. El archivo ZIP incluid
 
 ## Acceso del creador
 
-Entra con la cuenta de ChatGPT propietaria de la app. El indicador **Creador** de la cabecera confirma el acceso sin vencimiento en tus dispositivos. Si el teléfono abre una cuenta distinta, selecciona **Cambiar de cuenta** en [Mi acceso](https://odds-intelligence-jc-lab.adaptableloom32.chatgpt.site/acceso). Las pruebas de 48 horas y las cuentas habilitadas de los clientes conservan sus plazos.
+Entra con la cuenta de ChatGPT propietaria de la app. El indicador **Creador** de la cabecera confirma el acceso sin vencimiento en tus dispositivos. Si el teléfono abre una cuenta distinta, selecciona **Cerrar sesión o cambiar de cuenta** en [Mi acceso](https://odds-intelligence-jc-lab.adaptableloom32.chatgpt.site/acceso). Las pruebas de 48 horas y las cuentas habilitadas de los clientes conservan sus plazos.
 
 ## Instalar en el móvil
 
@@ -16,6 +16,14 @@ Entra con la cuenta de ChatGPT propietaria de la app. El indicador **Creador** d
 - **iPhone**. Abre el enlace en Safari, toca **Compartir** y **Agregar a inicio**. Activa **Abrir como app web** si aparece y toca **Agregar**.
 
 Los partidos, las cuotas y los marcadores actualizados requieren internet.
+
+## Navegación y privacidad
+
+La portada permite probar gráficas con diez datos ficticios por deporte. La prueba de dos días comienza al activar el botón después de iniciar sesión. En «Ir a…» puedes saltar al boleto, al radar o al historial y compartir la dirección pública sin datos de sesión. En «Creador» → «Buscar clientes» hay enlaces públicos y borradores para revisar y copiar. Ningún botón envía mensajes automáticamente.
+
+El historial nuevo se sincroniza con la cuenta autenticada. Cada lectura y escritura se autoriza en el servidor. Los registros de versiones anteriores se conservan separados porque el identificador del navegador no permite acreditar quién los creó. Si la conexión falla, usa «Reintentar» antes de cerrar la pestaña. Los cambios todavía sin sincronizar permanecen únicamente en la memoria de la pestaña.
+
+El alojamiento debe autenticar las peticiones y sustituir las cabeceras de identidad externas antes de enviarlas al servidor. Mantén las credenciales y la habilitación de cuentas en la configuración del servidor. Los límites de frecuencia de esta versión se aplican por instancia. Al aumentar el tráfico, conviene complementar esos límites con controles globales del alojamiento.
 
 ## Mi boleto
 

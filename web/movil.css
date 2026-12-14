@@ -1,0 +1,52 @@
+html{scroll-padding-top:5.6rem}
+#topbar{position:sticky;z-index:30;top:0;box-shadow:0 3px 10px #060d1933;gap:1rem}
+#topbar .accesslink{display:inline-flex;align-items:center;padding:.5rem 0;min-height:44px;text-underline-offset:4px;white-space:nowrap}
+#goto{width:5.3rem;min-height:44px;padding:.5rem .65rem;background:#152e46;border:1px solid #47708a;color:#f1f9ff}
+#startup,.sync-state{color:#cedced;font-size:.94rem;padding:.8rem 1rem;background:#192f46}
+.sync-state button{margin-left:.6rem}
+#share-app{max-width:min(90vw,26rem);padding:1.4rem;background:#12253a;border:1px solid #48657d;border-radius:1rem;color:#f2f7fc}
+#share-app h2{margin:0}
+#share-app p{color:#bfd2e5}
+#share-app [data-share]{background:var(--mint);color:#0d2136;font-weight:bold;margin:.5rem 0}
+#share-app::backdrop{background:#03111eca}
+#share-status{margin-bottom:.55rem;color:var(--mint)}
+#share-status input{width:100%;margin:.5rem 0}
+#share-app button{width:100%;min-height:44px}
+:is(button,input,a,select,summary):focus-visible{outline:3px solid #ffda94;outline-offset:2px}
+#quickDates button{min-height:44px}
+@media(min-width:1000px){.grid>.panel:first-child{top:5.6rem;max-height:calc(100dvh - 6.6rem);overflow-y:auto}}
+@media(max-width:790px){
+ #topbar{gap:.7rem;min-height:3.9rem}
+ #topbar .brand{font-size:1.08rem;gap:.5rem;letter-spacing:-.03em;margin-right:auto}
+ #topbar .accesslink{font-size:.92rem}
+ #goto{width:4.9rem}
+ .filter :is(input,select){min-width:0;max-width:100%;font-size:1rem}
+ #quickDates{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.35rem}
+ #quickDates button{padding:.4rem .2rem;line-height:1.2}
+}
+@media(max-width:600px){
+ #topbar .byline{display:none}
+ .heading{display:grid;grid-template-columns:1fr auto;align-items:center;gap:.5rem;padding-bottom:.8rem}
+ .heading>div{display:contents}
+ .heading h1{font-size:clamp(1.5rem,6vw,1.95rem);letter-spacing:-.045em}
+ .heading p{grid-column:1/-1;grid-row:2;margin:0;font-size:.95rem}
+ #refresh{padding:.6rem .72rem;font-size:.93rem;min-height:44px}
+ .panelhead{flex-wrap:wrap;gap:.65rem}
+ .panelhead select{max-width:100%}
+}
+@media(max-width:374px){
+ #topbar .brand i{display:none}
+ #topbar{gap:.38rem}
+ #topbar .brand{font-size:1rem}
+ #quickDates{grid-template-columns:1fr 1fr}
+ #workspace-tabs button,#workspace-tabs a[href="#boleto"]{font-size:.84rem}
+}
+@media(prefers-reduced-motion:reduce){
+ *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+}
+@media(max-width:600px){
+ .filter>label:has(#search){grid-column:1/-1!important}
+ .filter:not(:has(#rangeLabel:not([hidden])))>label:has(#league){grid-column:1/-1}
+ .filter input,.filter select{width:100%;padding-inline:.55rem}
+}
+@media(max-width:350px){.filter{grid-template-columns:1fr}}

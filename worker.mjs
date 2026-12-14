@@ -1,20 +1,87 @@
 const reply=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
-async function ledger(request,bucket){
- const token=request.headers.get('X-Pick-Device')||'';
- if(!/^[0-9a-f]{64}$/.test(token))return reply({},403);
- const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token));
- const prefix='devices/'+Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')+'/';
+// Account identity comes from the hosting gateway. This marker only detects
+// old pages after an account change. It never selects an identity or a bucket.
+const historyScope=request=>accountDigest('history/v2/'+request.headers.get('oai-authenticated-user-id').trim());
+const writeWindows=new Map();
+function tooFrequent(key,limit){
+ const now=Date.now(),last=writeWindows.get(key);
+ if(last&&last.expires>now)return ++last.count>limit;
+ if(writeWindows.size>=2048)writeWindows.delete(writeWindows.keys().next().value);
+ writeWindows.set(key,{expires:now+60000,count:1});
+ return false;
+}
+function slowDown(){
+ const r=reply({error:'Espera un minuto y vuelve a intentarlo.'},429);
+ r.headers.set('Retry-After','60');
+ return r;
+}
+
+async function readInput(request,limit){
+ if(Number(request.headers.get('Content-Length'))>limit)return {error:413};
+ if(!request.body)return {text:''};
+ const stream=request.body.getReader(),buffer=new Uint8Array(limit);
+ let total=0;
+ try{
+  for(;;){
+   const {done,value}=await stream.read();
+   if(done)break;
+   if(total+value.length>limit){stream.cancel().catch(()=>{});return {error:413}}
+   buffer.set(value,total);
+   total+=value.length;
+  }
+  return {text:new TextDecoder('utf-8',{fatal:true}).decode(buffer.subarray(0,total))};
+ }catch{return {error:400}}finally{stream.releaseLock()}
+}
+function normalizedPick(raw){
+ if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
+ const {id,sport,index,price,p,stamp,choice,match,book,result}=raw;
+ if(typeof id!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(id)||
+    !['soccer','basketball','football','tennis'].includes(sport)||
+    !([0,1,2].includes(index)||(Number.isInteger(index)&&index>=1000&&index<=5000))||
+    !Number.isFinite(price)||price<=1||price>=10000||!Number.isFinite(p)||p<=0||p>=1||
+    typeof stamp!=='string'||stamp.length>40||!Number.isFinite(Date.parse(stamp))||
+    [choice,match,book].some(x=>typeof x!=='string'||!x.trim()||x.length>180||/[\x00-\x1f\x7f]/.test(x))||
+    !(result===null||(sport==='football'&&result===0)||result===-1||result===price-1))return null;
+ const item={id,sport,index,price,p,stamp:new Date(stamp).toISOString(),choice,match,book,result};
+ return new TextEncoder().encode(JSON.stringify(item)).length<=1900?item:null;
+}
+async function ledger(request,bucket,scope){
+ if(request.headers.get('X-JC-Scope')!==scope)return reply({error:'Actualiza la página para verificar tu cuenta.'},403);
  if(!bucket)return reply({error:'Almacenamiento no disponible'},503);
+ const prefix='history/v2/'+scope+'/';
  if(request.method==='GET'){
- let cursor,rows=[];
- do{let page=await bucket.list({prefix,include:['customMetadata'],cursor});for(const item of page.objects){if(item.customMetadata?.data)rows.push(JSON.parse(item.customMetadata.data))}cursor=page.truncated?page.cursor:undefined}while(cursor);
- const merged=new Map();for(const x of rows){let k=x.sport+x.id+'/'+x.index;if(!merged.has(k)||x.result!=null)merged.set(k,x)}return reply([...merged.values()].sort((a,b)=>a.stamp.localeCompare(b.stamp)));
+  const merged=new Map();
+  let cursor;
+  do{
+   const page=await bucket.list({prefix,include:['customMetadata'],cursor});
+   for(const record of page.objects){
+    let item;
+    try{item=normalizedPick(JSON.parse(record.customMetadata?.data))}catch{continue}
+    if(!item)continue;
+    const key=item.sport+'/'+item.id+'/'+item.index;
+    if(!merged.has(key)||item.result!==null)merged.set(key,item);
+   }
+   cursor=page.truncated?page.cursor:undefined;
+  }while(cursor);
+  return reply([...merged.values()].sort((a,b)=>a.stamp.localeCompare(b.stamp)));
  }
- if(request.method!=='POST'||request.headers.get('Origin')!==new URL(request.url).origin)return reply({},403);
- const body=await request.text();if(body.length>2500)return reply({},413);let raw;try{raw=JSON.parse(body)}catch{return reply({},400)}
- if(!raw||!/^\d{1,14}$/.test(raw.id)||!['soccer','basketball','football'].includes(raw.sport)||!([0,1,2].includes(raw.index)||(Number.isInteger(raw.index)&&raw.index>=1000&&raw.index<=5000))||!(raw.price>1&&raw.price<10000)||!(raw.p>0&&raw.p<1)||!Number.isFinite(Date.parse(raw.stamp)))return reply({},400);
- let item={};for(let k of ['id','sport','index','price','p','stamp','choice','match','book','result'])item[k]=raw[k];if(['choice','match','book'].some(k=>typeof item[k]!=='string'||item[k].length>180)||!(item.result===null||(item.sport==='football'&&item.result===0)||item.result===-1||item.result===item.price-1))return reply({},400);
- let key=prefix+item.sport+'/'+item.id+'/'+item.index,original=await bucket.get(key+'/open');if(original){let saved=await original.json();if(item.result!==null){const end={...saved,result:item.result===0?0:item.result<0?-1:saved.price-1};await saveRecord(bucket,key+'/settled',end)}}else{const end=item.result;item.result=null;await saveRecord(bucket,key+'/open',item);if(end!==null)await saveRecord(bucket,key+'/settled',{...item,result:end})}
+ if(!/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type')||''))return reply({},415);
+ if(tooFrequent('history/'+scope,60))return slowDown();
+ const input=await readInput(request,3072);
+ if(input.error)return reply({},input.error);
+ let item;
+ try{item=normalizedPick(JSON.parse(input.text))}catch{}
+ if(!item)return reply({},400);
+ const key=prefix+item.sport+'/'+item.id+'/'+item.index;
+ const created=await saveRecord(bucket,key+'/open',{...item,result:null});
+ // An existing selection keeps its original price and time, even if the
+ // browser retries a write or a second device sends a different price.
+ if(item.result!==null){
+  const original=created?item:normalizedPick(await (await bucket.get(key+'/open')).json());
+  if(!original)return reply({},409);
+  const result=item.result===0?0:item.result<0?-1:original.price-1;
+  await saveRecord(bucket,key+'/settled',{...original,result});
+ }
  return reply({ok:true});
 }
 async function saveRecord(bucket,key,item){let data=JSON.stringify(item);return bucket.put(key,data,{onlyIf:{etagDoesNotMatch:'*'},customMetadata:{data}})}
@@ -269,26 +336,81 @@ async function isOwner(request,env,account){
  return linked===account;
 }
 
+// Fixed editorial contacts. This section only prepares text for the creator.
+// It has no submission endpoint, no advertising integrations and no tracking.
+function creatorContacts(){
+ const contacts=[
+  ['Creadores y comentaristas','Primeros usuarios','', 'Hola, soy Juan Carlos, creador de Analista J.C. ¿Te serviría comparar los últimos partidos de un equipo antes de grabar tu previa? Puedes elegir un encuentro de la cartelera y te muestro la gráfica en cinco minutos. La prueba dura dos días. ¿Qué dato te toma más tiempo encontrar?'],
+  ['Deporte Total','Propuesta editorial','https://www.deportetotal.com.bo/contactanos/','Hola, equipo de Deporte Total. Soy Juan Carlos Antezana, de Santa Cruz. Desarrollé Analista J.C. y quisiera enseñarles una previa con una tendencia, los partidos que la respaldan y un dato que la pone en duda. ¿Les interesaría probarla con un encuentro que elija su redacción?'],
+  ['FmBolivia','Entrevista o demostración','https://fmbolivia.com.bo/contacto','Hola, equipo de FmBolivia. Soy Juan Carlos Antezana. Les propongo una breve demostración sobre cómo leer estadísticas deportivas desde el celular y por qué siete aciertos en diez partidos no son una garantía para el siguiente. ¿Con quién podría conversar sobre este tema?'],
+  ['Late!','Alianzas y auspicios','https://late.com.bo/publicidad-en-late/','Hola, equipo de Late! Creé Analista J.C., una app de análisis deportivo. Quisiera explorar una colaboración para mostrar cómo comparar el rendimiento de equipos con sus últimos partidos. ¿Qué opciones, condiciones y costos manejan para una prueba dirigida a mayores de edad?'],
+  ['EL DEBER Radio','Consulta de publicidad paga','https://mediakit.eldeber.com.bo/radio.html','Hola, equipo comercial de EL DEBER Radio. Estoy evaluando presentar una app boliviana de análisis estadístico deportivo a público adulto. ¿Podrían indicarme las condiciones, las restricciones de contenido y el costo de una prueba breve? Por ahora solo solicito información.']
+ ];
+ return `<details id="clientes"><summary>Buscar clientes</summary>
+ <p>Empieza con cinco creadores deportivos mayores de edad. Pídeles que elijan un partido, encuentren un dato y te cuenten si pagarían por usarlo en otra previa.</p>
+ <p>Estos son posibles contactos. Revisa los mensajes antes de enviarlos. La app solo prepara el texto.</p>
+ ${contacts.map(([name,kind,url,draft])=>`<article class="contact">
+  <small>${kind}</small><h3>${name}</h3><p data-draft>${draft}</p>
+  <button type="button" data-copy>Copiar mensaje y enlace</button>
+  ${url?'<a href="'+url+'" rel="noopener noreferrer" target="_blank">Ver contacto oficial ↗</a>':''}
+  <div role="status"></div>
+ </article>`).join('')}
+ <p>Presenta las fuentes y los límites de la muestra. Evita prometer ganancias o promocionar casas de apuestas. Consulta las normas del medio antes de contratar publicidad.</p>
+ </details>`;
+}
+
 function accessPage(status){
- const signed=status.state!=='anonymous';
- const owner=status.state==='owner';
- const msg={
-  owner:'Acceso permanente desde cualquier dispositivo con tu cuenta de ChatGPT.',
-  paid:'Tu cuenta tiene acceso habilitado.',
-  anonymous:'Inicia sesión con ChatGPT para abrir tu cuenta.',
-  new:'Activa tu prueba gratuita. Las 48 horas empiezan cuando pulses el botón.',
-  active:'Tu acceso vence el '+new Date(status.until||0).toLocaleString('es-BO',{timeZone:'America/La_Paz'})+' (Bolivia).',
-  expired:'Tu prueba de 48 horas terminó. El análisis está restringido para esta cuenta.',
-  error:'No se pudo comprobar el acceso. Intenta de nuevo.'
+ const signed=status.state!=='anonymous',owner=status.state==='owner';
+ const welcome=!signed||status.state==='new';
+ const title={
+  anonymous:'Lee el partido más allá del marcador.',
+  new:'Tu prueba está lista.',
+  owner:'Acceso de creador',
+  paid:'Acceso habilitado',
+  active:'Tu prueba está activa',
+  expired:'Tu prueba terminó',
+  error:'No pudimos verificar tu cuenta'
  }[status.state];
- const action=!signed?'<a href="/signin-with-chatgpt?return_to=%2F" target="_top">Iniciar sesión con ChatGPT</a>':
-  hasAccess(status.state)?'<a href="/">Abrir cartelera</a>':
-  status.state==='new'?'<form method="post" action="/acceso"><button>Empezar mis dos días gratis</button></form>':
-  status.state==='error'?'<a href="/">Reintentar</a>':'';
- const signout=signed?'<p><a class="switch-account" href="/signout-with-chatgpt?return_to=%2F" target="_top">Cambiar de cuenta</a></p>':'';
- const reference=status.account?'<details><summary>Referencia de cuenta</summary><code style="overflow-wrap:anywhere">'+status.account+'</code></details>':'';
- const title=owner?'Acceso de creador':'Mi acceso';
- return new Response('<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'+title+' · Analista J.C.</title><link rel="stylesheet" href="/style.css"><main class="access"><h1>Analista J.C.</h1><article class="panel"><h2>'+title+'</h2><p>'+msg+'</p>'+action+signout+reference+'</article></main></html>',{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'private, no-store','Vary':'Cookie'}});
+ const msg={
+  owner:'Acceso permanente con tu cuenta de ChatGPT en cualquier dispositivo.',
+  paid:'Entra con la misma cuenta en tu celular o computadora para consultar tus análisis guardados.',
+  anonymous:'Compara el rendimiento de equipos y jugadores. Explora tendencias y pregunta al analista qué datos respaldan cada lectura.',
+  new:'Ya iniciaste sesión. Tus 48 horas gratis comienzan cuando pulses el botón. Puedes explorar el ejemplo antes de decidir.',
+  active:'Tienes acceso hasta el '+new Date(status.until||0).toLocaleString('es-BO',{dateStyle:'long',timeStyle:'short',timeZone:'America/La_Paz'})+' (hora de Bolivia).',
+  expired:'Terminó el periodo gratuito de 48 horas de esta cuenta. Si ya tienes acceso, comprueba que hayas iniciado sesión con la cuenta correcta.',
+  error:'Revisa tu conexión y vuelve a intentarlo. Tu acceso se verifica al abrir la app.'
+ }[status.state];
+ const action=!signed?'<a class="access-go" href="/signin-with-chatgpt?return_to=%2F" target="_top">Iniciar sesión con ChatGPT</a>':
+  hasAccess(status.state)?'<a class="access-go" href="/">Abrir cartelera</a>':
+  status.state==='new'?'<form method="post" action="/acceso"><button class="access-go">Empezar mis dos días gratis</button></form>':
+  status.state==='error'?'<a class="access-go" href="/acceso">Reintentar</a>':'';
+ const signout=signed?'<a class="signout" href="/signout-with-chatgpt?return_to=%2F" target="_top">Cerrar sesión o cambiar de cuenta</a>':'';
+ const reference=status.account?'<details><summary>Referencia de cuenta</summary><p>Si solicitas acceso, comparte esta referencia solo con el creador. Nunca envíes tu contraseña.</p><code>'+status.account+'</code></details>':'';
+ const demo=welcome?`<section class="sample" aria-labelledby="sample-title" hidden>
+  <div class="sample-top"><h2 id="sample-title">Explora una tendencia</h2><span>Datos ficticios</span></div>
+  <div class="examples" role="group" aria-label="Deporte del ejemplo">
+   <button data-example="0" aria-pressed="true">Fútbol</button><button data-example="1" aria-pressed="false">NBA</button><button data-example="2" aria-pressed="false">Tenis</button><button data-example="3" aria-pressed="false">NFL</button>
+  </div>
+  <div aria-live="polite" aria-atomic="true">
+   <div class="sample-row"><div><small>ÚLTIMOS 10 PARTIDOS</small><h3 id="metric"></h3></div><strong id="hits"></strong></div>
+   <div class="plot" role="img"></div>
+   <div class="legend"><span>Más antiguo</span><span>Más reciente</span></div>
+   <p id="reading"></p>
+  </div>
+ </section>`:'';
+ return new Response(`<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#0b1625"><title>Analista J.C. · ${welcome?'Análisis deportivo':title}</title><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon192.png"><link rel="stylesheet" href="/acceso.css"><script type="module" src="/acceso.js"></script></head>
+ <body><main class="${welcome?'welcome':'profile'}">
+ <div class="mast"><div class="wordmark"><i>JC</i>Analista J.C.</div><button class="share" data-share>Compartir app</button></div>
+ <div id="share-status" role="status"></div>
+ <div class="intro"><section class="message">
+ <span class="eyebrow">${welcome?'ANÁLISIS DEPORTIVO':'MI CUENTA'}</span>
+ <h1>${title}</h1><p>${msg}</p>${action}
+ ${!signed?'<p class="offer">Dos días gratis al activar la prueba. Sin tarjeta.</p>':''}
+ ${signout}</section>${demo}</div>
+ <section class="support">${owner?creatorContacts():''}<details><summary>¿Cómo uso la app?</summary><p>En Cartelera, elige un deporte y una fecha. Toca el partido para ver estadísticas y preguntar al analista. En Mi boleto puedes revisar una captura.</p></details>
+ <details><summary>Privacidad y acceso</summary><p>El lector procesa la imagen en tu dispositivo. Las selecciones que guardas se asocian a tu cuenta. Si compartes el celular, cierra la sesión al terminar.</p></details>${reference}</section>
+ <footer><span>Creado por Juan Carlos Antezana Bolivar</span><span>+18 · Las estadísticas no garantizan resultados.</span></footer>
+ </main></body></html>`,{headers:{'Content-Type':'text/html;charset=utf-8'}});
 }
 async function trialAccess(request,env,start=false){
  const id=request.headers.get('oai-authenticated-user-id')?.trim();
@@ -339,20 +461,62 @@ async function readerAsset(file){
  }
  return reply({error:'Lector no disponible'},503);
 }
+const policy=[
+ "default-src 'self'", "base-uri 'none'", "object-src 'none'", "form-action 'self'",
+ "frame-ancestors 'self' https://chatgpt.com", "frame-src 'none'",
+ "script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js",
+ "script-src-attr 'none'", "style-src 'self' 'unsafe-inline'", "worker-src 'self' blob:",
+ "img-src 'self' data: blob: https:", "connect-src 'self' blob: https://site.api.espn.com https://sports.core.api.espn.com https://cdn.jsdelivr.net/npm/"
+].join('; ');
+function protect(response){
+ const headers=new Headers(response.headers);
+ headers.set('Content-Security-Policy',policy);
+ headers.set('X-Content-Type-Options','nosniff');
+ headers.set('Referrer-Policy','same-origin');
+ headers.set('Permissions-Policy','camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+ if(!headers.get('Cache-Control')?.startsWith('private, max-age='))headers.set('Cache-Control','private, no-store');
+ if(!headers.has('Vary'))headers.set('Vary','Cookie');
+ return new Response(response.body,{status:response.status,headers});
+}
 export default {async fetch(request,env){
+ try{return protect(await route(request,env))}
+ catch{return protect(reply({error:'Servicio temporalmente no disponible.'},503))}
+}};
+async function route(request,env){
  const u=new URL(request.url),path=u.pathname;
- if(!['/style.css','/manifest.webmanifest','/icon192.png','/icon512.png','/favicon.ico'].includes(path)){
+ const writable=path==='/acceso'||path==='/api/ledger';
+ if(request.method!=='GET'&&!(request.method==='POST'&&writable)){
+  return new Response(null,{status:405,headers:{Allow:writable?'GET, POST':'GET'}});
+ }
+ if(request.url.length>4096)return reply({},414);
+ const source=request.headers.get('Sec-Fetch-Site');
+ if(request.method==='POST'){
+  if(request.headers.get('Origin')!==u.origin||(source&&source!=='same-origin'))return reply({},403);
+  if(path==='/acceso'){
+   const input=await readInput(request,128);
+   if(input.error||input.text)return reply({},input.error||400);
+  }
+ }
+ if(path.startsWith('/api/')&&source&&source!=='same-origin'&&source!=='none')return reply({},403);
+ if(!['/style.css','/acceso.css','/acceso.js','/manifest.webmanifest','/icon192.png','/icon512.png','/favicon.ico'].includes(path)){
   const start=path==='/acceso'&&request.method==='POST';
-  if(start&&request.headers.get('Origin')!==u.origin)return reply({},403);
   const access=await trialAccess(request,env,start);
   const permitted=hasAccess(access.state);
   if(start&&permitted)return Response.redirect(u.origin+'/',303);
-  if(path==='/api/access')return reply(access);
+  if(path==='/api/access'){
+   const response=reply(access);
+   if(permitted)response.headers.set('X-JC-Scope',await historyScope(request));
+   return response;
+  }
   if(path==='/acceso'||(!permitted&&['/','/index.html'].includes(path)))return accessPage(access);
   if(!permitted)return reply({error:'Acceso restringido',state:access.state},access.state==='error'?503:access.state==='anonymous'?401:403);
  }
- if(u.pathname==='/api/regional-lines')return regionalLines(u,env);if(u.pathname==='/api/ledger')return ledger(request,env.BUCKET);
- if(request.method!=='GET')return new Response(null,{status:405});
+ if(path==='/api/ledger')return ledger(request,env.BUCKET,await historyScope(request));
+ if(path==='/api/regional-lines'){
+  // Per-instance burst protection complements the provider cache.
+  if(env.ODDS_API_IO_KEY&&tooFrequent('lines/'+await historyScope(request),90))return slowDown();
+  return regionalLines(u,env);
+ }
  if(path.startsWith('/ocr/'))return readerAsset(path.slice(5));
  const scan=u.pathname.match(/^\/api\/league-scan\/(20\d{2}-\d{2}-\d{2})\/(\d{1,2})$/);if(scan)return scanBatch(scan[1],Number(scan[2]));
  const fm=u.pathname.match(/^\/api\/fotmob-day\/(20\d{2}-\d{2}-\d{2})$/);
@@ -469,5 +633,7 @@ export default {async fetch(request,env){
  }
  return new Response(r.body,{headers:{'Content-Type':'application/json','Cache-Control':'no-store'}})}catch{return reply({},503)}}
  const asset=assets[u.pathname==='/'?'index.html':u.pathname.slice(1)];if(!Array.isArray(asset))return new Response(null,{status:404});
- return new Response(asset[2]?Uint8Array.from(atob(asset[1]),c=>c.charCodeAt(0)):asset[1],{headers:{'Content-Type':asset[0],'X-Content-Type-Options':'nosniff','Cache-Control':'private, no-store'}});
-}};
+ const html=path==='/'||path==='/index.html';
+ const data=html?asset[1].replace('name="jc-scope" content=""','name="jc-scope" content="'+await historyScope(request)+'"'):asset[1];
+ return new Response(asset[2]?Uint8Array.from(atob(data),c=>c.charCodeAt(0)):data,{headers:{'Content-Type':asset[0]}});
+}
