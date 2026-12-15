@@ -99,13 +99,17 @@ export function pregameOffers(event,records,now=Date.now()){
 }
 export function publishedRows(e,now=Date.now()){
  const rows=new Map(),labels=[e.teams[0].name,...(e.sport==='soccer'?['Empate']:[]),e.teams[1].name];
- function add(o,label,price,target,limit=86400000){
+ function add(o,label,price,target,limit=3600000){
   if(!o.book||o.inPlay||o.suspended||o.isSuspended||!Number.isFinite(price)||price<=1)return;
   const time=Date.parse(o.quoteTime||e.captureTime);
   if(o.quoteTime&&!(time<=now&&now-time<(o.archive?604800000:limit)))return;
   const key=bookKey(o.book)+'|'+JSON.stringify(target),previous=rows.get(key);
   if(previous&&(!previous.archive&&o.archive||previous.archive===!!o.archive&&!newer(o,previous)))return;
-  rows.set(key,{label,validUntil:time+(o.archive?604800000:limit),book:o.book,price,seenAt:o.seenAt,quoteTime:o.quoteTime,archive:!!o.archive,target,source:o.archive?'Football-Data':o.source||'Odds-API.io'});
+  // Normalize only the complete set of prices supplied together by this book.
+  const pair=target.key==='margin'?o.handicap?.prices:o.totalMarket&&['goals','points'].includes(target.key)?o.totalMarket.prices:o.prices;
+  const complete=Array.isArray(pair)&&pair.length>=2&&pair.every(x=>Number.isFinite(x)&&x>1);
+  const fairShare=complete?(1/price)/pair.reduce((sum,x)=>sum+1/x,0):null;
+  rows.set(key,{label,fairShare,validUntil:time+(o.archive?604800000:limit),book:o.book,price,seenAt:o.seenAt,quoteTime:o.quoteTime,archive:!!o.archive,target,source:o.archive?'Football-Data':o.source||'Odds-API.io'});
  }
  for(const o of [...(e.references||[]),...(e.offers||[])]){
   if(!o.book||o.inPlay)continue;

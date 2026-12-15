@@ -43,6 +43,7 @@ function normalizedPick(raw){
     [choice,match,book].some(x=>typeof x!=='string'||!x.trim()||x.length>180||/[\x00-\x1f\x7f]/.test(x))||
     !(result===null||(sport==='football'&&result===0)||result===-1||result===price-1))return null;
  const item={id,sport,index,price,p,stamp:new Date(stamp).toISOString(),choice,match,book,result};
+ if(raw.vip===true)item.vip=true;
  return new TextEncoder().encode(JSON.stringify(item)).length<=1900?item:null;
 }
 async function ledger(request,bucket,scope){

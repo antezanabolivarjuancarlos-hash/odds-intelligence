@@ -124,3 +124,31 @@ body:has(.vp-dialog[open]){overflow:hidden}
 #special .vp-pending>b{color:#ddceff}
 #special .vp-pending>div{border-top:1px solid #33445d;margin-top:.5rem;padding-top:.45rem}
 #special .vp-pending span{line-height:1.5}
+/* Keep actionable selections separate from incomplete comparisons. */
+#special .vp-tiers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.48rem;max-width:54rem}
+#special .vp-tiers button{display:flex;align-items:center;justify-content:center;gap:.55rem;font-size:.95rem;background:#101b2b;border-color:#334762;color:#becfea}
+#special .vp-tiers strong{font-size:1.3rem;font-variant-numeric:tabular-nums}
+#special .vp-tiers [aria-pressed=true]{background:#203827;color:#c7fa76;border-color:#93c952}
+#special .vp-tiers [data-tier=review][aria-pressed=true]{background:#382c22;color:#ffdb94;border-color:#c0914d}
+#special .vp-tiers [data-tier=watch][aria-pressed=true]{background:#142e44;color:#a6deff;border-color:#5494c1}
+#special .vp-controls{grid-template-columns:repeat(2,minmax(0,1fr))}
+#special .vp-controls label:last-child{grid-column:auto;display:grid;gap:.28rem}
+#special .vp-controls select{width:100%;text-overflow:ellipsis}
+#special .vp-body .vp-hint{margin:-.35rem 0 0;color:#bccde0;font-size:.93rem}
+#special .vp-check{display:flex;justify-content:space-between;align-items:flex-start;gap:.8rem;margin:.7rem 0 .9rem;color:#cbd7ea;font-size:.87rem;line-height:1.4}
+#special .vp-check>div{min-width:0;overflow-wrap:anywhere}
+#special .vp-check>div:last-child{text-align:right;flex:0 0 43%}
+#special .vp-check b{display:block;font-size:1rem;color:#f5f9ff;font-variant-numeric:tabular-nums}
+#special .vp-check b.vp-pass{color:#9ceac9}
+#special .vp-check b.vp-warn{color:#ffb194}
+#special .vp-card.vp-review .vp-choice>b,#special .vp-card.vp-watch .vp-choice>b{color:#e2e8f2}
+.vip-report{background:#0e242e;border:1px solid #365a5a;border-radius:.8rem;padding:1rem}
+.vip-report>b{color:#a3f0d2;font-size:1.1rem}
+.vip-report small{color:#c2d1df;font:inherit;font-size:.9rem;letter-spacing:0}
+@media(max-width:36rem){
+ #special .vp-tiers button{flex-direction:column;gap:.1rem;line-height:1.2;font-size:.87rem;padding:.65rem .06rem}
+ #special .vp-tiers{gap:.3rem}
+ #special .vp-check{gap:.35rem}
+ #special .vp-check span{font-size:.84rem}
+ #special .vp-metrics strong{font-size:1rem}
+}

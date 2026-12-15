@@ -6,7 +6,7 @@ import {name as club} from './pricefiles.mjs';
 export const sports={soccer:'Fútbol',basketball:'NBA',tennis:'Tenis',football:'NFL'};
 export const leagues={soccer:'all',basketball:'nba',tennis:'all',football:'nfl'};
 export const groups={result:'Resultado',total:'Totales',team:'Por equipo',player:'Jugadores',set:'Juegos y sets'};
-export const labels={value:'Valor estimado',watch:'Sin cuota',review:'En revisión'};
+export const labels={value:'Valor VIP',watch:'Sin cuota',review:'Fuera de VIP'};
 export const formatPrice=p=>decimal(p.toFixed(2));
 export const percent=p=>decimal((p*100).toFixed(1))+' %';
 export const signed=p=>(p>0?'+':'')+percent(p);
@@ -48,10 +48,28 @@ export function ledgerIndex(r,q,sport){
  if(r.category==='Partido'&&r.key===(sport==='soccer'?'goals':'points')&&q.line%1===.5)return 1000+Math.round(q.line*2)*2+Number(!q.over);
  return null;
 }
-function classifyLine(v,r){
- if(!v.price)return 'watch';
- if(!v.p||v.gap||v.expected<=1e-9||v.price<1.40||r.player&&r.player.vipAvailable!==true)return 'review';
- return 'value';
+// A listing can be supplied by several feeds. A game occupies a single slot.
+// Unknown dates stay in source order, e.g. a tennis series grouped by week.
+export function recentHistory(games,now=Date.now(),player=false){
+ const ids=new Set(),events=new Set();
+ const ordered=games.filter(g=>g&&(!g.date||Number.isFinite(Date.parse(g.date))&&Date.parse(g.date)<now));
+ if(ordered.every(g=>g.date))ordered.sort((a,b)=>Date.parse(b.date)-Date.parse(a.date));
+ return ordered.filter(g=>{
+  const id=g.gameId??g.eventId??g.sofaId??(player?null:g.id);
+  const key=g.date&&g.rival?String(g.date).slice(0,10)+'/'+cleanName(g.rival):null;
+  if(id!=null&&ids.has(String(id))||key&&events.has(key))return false;
+  if(id!=null)ids.add(String(id));
+  if(key)events.add(key);
+  return true;
+ });
+}
+
+export function qualified(x,now=Date.now()){
+ if(!x.book||x.book.archive||!x.v.eligible||x.tier!=='value'||x.until<=now||!playable(x.e,now))return false;
+ const t=x.book.target;
+ return x.book.price===x.v.price&&x.v.quote?.book===x.book.book&&x.v.quote?.expiry>now&&
+  t?.line===x.q.line&&t.over===x.q.over&&x.q.id===x.row.id&&
+  rowForTarget(x.e.trendRows,t)?.id===x.row.id;
 }
 
 export function screen(event,series=[[],[]],players=[]){
@@ -59,9 +77,8 @@ export function screen(event,series=[[],[]],players=[]){
  const empty={candidates:[],markets:0,quoted:0,priced:0,deadlines:[]};
  if(!playable(event,now))return empty;
  // Preserve gaps in the last-ten window and ignore records that haven't happened.
- const elapsed=g=>!g.date||!Number.isFinite(Date.parse(g.date))||Date.parse(g.date)<now;
- series=[0,1].map(i=>(series[i]||[]).filter(elapsed));
- players=players.filter(p=>Array.isArray(p.logs)).map(p=>({...p,logs:p.logs.filter(elapsed)}));
+ series=[0,1].map(i=>recentHistory(series[i]||[],now));
+ players=players.filter(p=>Array.isArray(p.logs)).map(p=>({...p,logs:recentHistory(p.logs,now,true)}));
  const e={...event,selectedBook:'',analysisSeries:series,analysisPlayers:players};
  if(e.sport==='tennis')e.tennisHistory=series;
  const rows=e.trendRows=historyMarkets(e,series,players);
@@ -80,19 +97,21 @@ export function screen(event,series=[[],[]],players=[]){
   if(!published&&v.price)return;
   if(published)quoted++;
   if(published&&v.price<1.40)return;
-  const tier=classifyLine(v,row);
+  const tier=!published?'watch':v.eligible?'value':'review';
   if(tier==='watch'&&(!v.p||v.p<.52||ev.sides.some(s=>s.hits/s.n<.4))){
    const early=!v.p&&ev.sides.every(s=>s.n>=3&&s.hits/s.n>=.6)&&!row.player&&!(row.key==='win'&&e.sport==='football');
    if(!early)return;
   }
   if(!own.n)return;
   const archive=quote?.archive?quote:null;
-  const minimum=v.p?Math.max(1.4,(Math.floor(100/v.p+1e-8)+1)/100):null;
+  const minimum=v.minimum;
   const support=ev.sides.every(s=>s.n>=8)&&ev.recents.every(s=>s.n>=4);
   const spread=rival.n?Math.abs(own.hits/own.n-rival.hits/rival.n):0;
   const strength=(v.stress||0)*.45+(v.p||0)*.18+(support ? .12 : 0)-spread*.25;
-  const rank=strength+(v.eligible ? .30 : 0)+(v.expected!=null&&!v.gap?Math.min(.15,v.expected)*.70:0)
-   +(archive ? .03 : 0)-(row.player&&!row.player.vipAvailable ? .07 : 0)-(v.gap ? .20 : 0);
+  const rank=v.eligible
+   ? .50*v.stress+.25*v.p+.25*Math.min(.25,v.downside)-spread*.15
+   : strength+(v.expected!=null&&!v.gap?Math.max(-.10,Math.min(.10,v.expected))*.45:0)
+      +(archive ? .03 : 0)-(row.player&&!row.player.vipAvailable ? .07 : 0)-(v.gap ? .20 : 0);
   pool.push({e,row,q,ev,v,rank,tier,minimum,book:published?book:null,archive,
    choice:describe(row,q),category:family(row),key:fixtureKey(e),
    until:published?quote.expiry:kickoff(e),index:ledgerIndex(row,q,e.sport)});
@@ -114,7 +133,9 @@ export function screen(event,series=[[],[]],players=[]){
  pool.sort(order);
  // Retain the strongest option per event, market family and state for filtering.
  const kept=new Set();
+ const chosenCategories=new Set(pool.filter(x=>x.tier==='value').map(x=>x.category));
  const candidates=pool.filter(x=>{
+  if(x.tier!=='value'&&chosenCategories.has(x.category))return false;
   const key=x.tier+'|'+x.category;
   if(kept.has(key))return false;
   kept.add(key);return true;
@@ -123,14 +144,14 @@ export function screen(event,series=[[],[]],players=[]){
  return {candidates,markets,quoted,priced:deadlines.length,deadlines};
 }
 
-export function selectPicks(rows,{sport='',category='',league='',tier='',limit=6,now=Date.now()}={}){
- const available=rows.filter(x=>x.until>now&&playable(x.e,now)&&(!sport||sport===x.e.sport)&&(!category||x.category===category)&&(!league||x.e.league===league)&&(!tier||tier===x.tier));
+export function selectPicks(rows,{sport='',category='',league='',tier='value',limit=6,now=Date.now()}={}){
+ const available=rows.filter(x=>x.until>now&&playable(x.e,now)&&(x.tier!=='value'||qualified(x,now))&&(!sport||sport===x.e.sport)&&(!category||x.category===category)&&(!league||x.e.league===league)&&(!tier||tier===x.tier));
  const chosen=[],used=new Set(),counts=new Map(),kinds=new Map();
  while(chosen.length<limit){
   let best,high=-Infinity;
   for(const x of available){
    if(used.has(x.key))continue;
-   const value=level[x.tier]*10+x.rank-.17*(counts.get(x.e.sport)||0)-.15*(kinds.get(x.row.key)||0);
+   const value=level[x.tier]*10+x.rank-.005*(counts.get(x.e.sport)||0)-.004*(kinds.get(x.row.key)||0);
    if(value>high){best=x;high=value}
   }
   if(!best)break;

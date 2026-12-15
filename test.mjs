@@ -181,6 +181,12 @@ import {validateLeague} from './web/validation.mjs';
  const limited=await send(pick,{},'beta',b);
  assert.equal(limited.status,429);assert.equal(limited.headers.get('Retry-After'),'60');
  assert.equal((await load('beta',b)).status,200);
+ const delta=await scope('delta');
+ await send({...pick,vip:true},{},'delta',delta);
+ assert.equal((await (await load('delta',delta)).json())[0].vip,true);
+ await send({...pick,result:-1},{},'delta',delta);
+ const [settledVip]=await (await load('delta',delta)).json();
+ assert.equal(settledVip.vip,true);assert.equal(settledVip.result,-1);
  console.log('Privacidad · historial separado por cuenta, cambio de sesión, escritura, errores y exportación verificados.');
 }
 
@@ -354,11 +360,12 @@ import {sportsEvents,unionRows} from './web/globalboard.mjs';
  const e={id:'m',sport:'soccer',state:'pre',date:new Date(Date.now()+86400000).toISOString(),captureTime:new Date().toISOString(),teams:[{name:'Local'},{name:'Visita'}],offers:[{book:'Casa',prices:[1.50,5.5,8],totalMarket:{line:2.5,prices:[1.50,2.6]}}]};
  const groups=[0,1].map(side=>Array.from({length:8},()=>({a:side?1:3,b:side?3:1})));
  const picks=valued(e,groups);assert.ok(picks.length);assert.deepEqual(picks[0].ev.sides.map(s=>s.n),[8,8]);
- assert.ok(valued(e,groups.map(s=>s.slice(1))).length);
+ assert.equal(valued(e,groups.map(s=>s.slice(1))).length,0);
+ assert.ok(vipScreen(e,groups.map(s=>s.slice(1))).candidates.some(x=>x.tier==='review'&&x.v.reason==='sample'));
  assert.equal(valued(e,groups.map(s=>s.slice(0,4))).length,0);
  const other={...e,id:'other',teams:[{name:'Otro'},{name:'Rival'}],offers:[]};
  const pending=vipScreen(other,groups).candidates.find(p=>p.tier==='watch');assert.ok(pending?.minimum>=1.40);
- const ranked=selectVip([pending,...picks]);assert.equal(ranked[0],picks[0]);assert.equal(ranked.length,2);
+ const ranked=selectVip([pending,...picks]);assert.equal(ranked[0],picks[0]);assert.equal(ranked.length,1);assert.equal(selectVip([pending,...picks],{tier:'watch'})[0],pending);
 }
 
 {
@@ -605,7 +612,7 @@ console.log('Tendencias y chat · datos parciales, rivales, cuotas, cambios de l
  assert.equal(decodeMarket(base,rows,'Doble oportunidad 1X',null,'Valencia - Barcelona').row.side,1);
  for(const s of ['Más de 1,75 goles','Hándicap asiático -1.25','Más de 1.5 tarjetas','James más de 1.5 goles','Goles','Gana Barcelona y más de 2.5 goles','Más de 2.5 goles del equipo'])assert.throws(()=>decodeMarket(base,rows,s),s);
  const a=assessLeg({market:'Más de 2,5 goles',price:'1,40'},base);
- assert.equal(a.p,11/12);assert.equal(a.ev,11/12*1.4-1);assert.equal(a.grade,'keep');
+ assert.equal(a.p,11/12);assert.equal(a.ev,11/12*1.4-1);assert.equal(a.grade,'wait');assert.match(a.reason,/marcadores/);
  assert.ok(a.lines.some(s=>s.includes('Casa publicó')));
  const b=assessLeg({market:'Menos de 2,5 goles',price:'1,60'},other);
  assert.equal(b.grade,'remove');assert.equal(b.p,1/12);assert.ok(b.change);
@@ -615,7 +622,11 @@ console.log('Tendencias y chat · datos parciales, rivales, cuotas, cambios de l
  assert.match(ticketTotals([a,b],'3.5').reason,/producto/);
  assert.match(ticketTotals([a,b],'',3).reason,/indica/);
  assert.match(ticketTotals([a,a]).reason,/mismo partido/);
- assert.equal(extraComparison([a],base),null);assert.equal(extraComparison([a],other)?.quote.book,'Casa');
+ assert.equal(extraComparison([a],base),null);assert.equal(extraComparison([a],other),null);
+ const reinforced={...other,analysisSeries:other.analysisSeries.map(xs=>xs.map(g=>({...g,a:g.a+2})))};
+ assert.equal(assessLeg({market:'Más de 2,5 goles',price:'1,40'},reinforced).grade,'keep');
+ const confirmed=assessLeg({market:'Más de 2,5 goles',price:'1,40'},{...base,analysisSeries:reinforced.analysisSeries});
+ assert.equal(extraComparison([confirmed],reinforced)?.quote.book,'Casa');
  const missing=assessLeg({market:'Menos de 4.5 goles',price:''},base);
  assert.equal(missing.ev,undefined);assert.equal(ticketTotals([missing]).ev,null);
  assert.equal(assessLeg({market:'Más de 3 goles',price:'2'},base).p,undefined);
@@ -918,21 +929,33 @@ console.log('Chat del partido · preguntas dobles, seguimiento, precios, sedes, 
   teams:[{name:'Local'},{name:'Visita'}],offers:[{book:'Casa',prices:[1.9,3.2,4.5],source:'Prueba'}]};
  const series=[0,1].map(s=>each(i=>({a:s?1:i<4?2:0,b:s?i<4?2:0:1,
   forTeam:{corners:s?2:i<4?6:3},allowed:{corners:s?i<4?6:3:2}})));
- const home=valued(event,series).find(x=>x.row.key==='win'&&x.row.side===0);
- assert.ok(home&&!home.v.eligible);
+ const home=vipScreen(event,series).candidates.find(x=>x.row.key==='win'&&x.row.side===0);
+ assert.ok(home&&!home.v.eligible&&home.tier==='review');
+ assert.equal(valued(event,series).length,0);
+ assert.equal(selectVip([home]).length,0);
+ assert.doesNotMatch(cardText(home),/data-save|data-slip|Valor VIP/);
+ const full=fn=>Array.from({length:10},(_,i)=>({...fn(i),date:stamp(-(i+1)*86400000),rival:'Rival '+i}));
+ const hit=i=>i<4||i>=6;
+ const stable=[0,1].map(s=>full(i=>({a:s?1:hit(i)?3:0,b:s?hit(i)?3:0:1,
+  forTeam:{corners:s?2:hit(i)?6:3},allowed:{corners:s?hit(i)?6:3:2}})));
+ const strongHome=valued(event,stable).find(x=>x.row.key==='win'&&x.row.side===0);
+ assert.ok(strongHome&&strongHome.v.eligible);
+ assert.equal(strongHome.v.p,.75);assert.equal(strongHome.minimum,1.56);
+ assert.match(cardText(strongHome),/Valor VIP/);
+ assert.match(cardText(strongHome),/Retorno prudente/);
  assert.equal(home.v.p,.625);assert.equal(home.v.expected,.1875);
- assert.equal(home.ev.last.hits,4);assert.equal(home.minimum,1.61);
+ assert.equal(home.ev.last.hits,4);assert.ok(home.minimum>=1.8);
  assert.match(cardText(home),/62,5 %/);assert.match(cardText(home),/4\/6 aciertos/);
  assert.match(cardText(home),/Último fallo/);assert.match(cardText(home),/1,90/);
  assert.equal(selectVip([home],{now:now+120001}).length,0);
  for(const changes of [{state:'in'},{state:'post'},{cached:true},{timePending:true},{date:stamp(-1)}]){
   assert.deepEqual(vipScreen({...event,...changes},series).candidates,[]);
  }
- const noValue=changes=>assert.equal(valued({...event,...changes},series).length,0);
+ const noValue=changes=>assert.equal(valued({...event,...changes},stable).length,0);
  noValue({captureTime:stamp(-120001)});noValue({captureTime:stamp(600000)});noValue({captureTime:undefined});
  for(const notUsable of [{inPlay:true},{suspended:true},{archive:true},{seenAt:stamp(-120001)},{quoteTime:stamp(-86400001)}])
   noValue({offers:[{...event.offers[0],...notUsable}]});
- for(const price of [1.39,1.6,3.5])noValue({offers:[{book:'Casa',prices:[price,null,null]}]});
+ for(const price of [1.39,1.55,3.5])noValue({offers:[{book:'Casa',prices:[price,null,null]}]});
  const gap=vipScreen({...event,offers:[{book:'Casa',prices:[3.5,null,null]}]},series);
  assert.ok(gap.candidates.some(x=>x.v.gap&&x.tier==='review'));
  const wrongTotals=vipScreen({...event,offers:[{book:'Casa',totalMarket:{line:2,prices:[1.9,2.1]}}]},series);
@@ -945,29 +968,76 @@ console.log('Chat del partido · preguntas dobles, seguimiento, precios, sedes, 
  const watched=vipScreen({...event,offers:[]},series);
  assert.ok(watched.candidates.length&&watched.candidates.every(x=>x.tier==='watch'&&!x.book&&!x.v.price&&x.minimum>=1.4));
  const offer={book:'Local <prueba>',side:0,line:4.5,prices:[1.9,1.85],quoteTime:stamp()};
- const special=valued({...event,offers:[],specials:[{...offer,key:'corners'}]},series)[0];
+ const special=valued({...event,offers:[],specials:[{...offer,key:'corners'}]},stable)[0];
  assert.ok(special.q.over&&special.q.line===4.5&&special.row.side===0);
  assert.equal(special.category,'team');assert.match(cardText(special),/Local &lt;prueba&gt;/);
  const hoops={...event,sport:'basketball',slug:'nba',league:'NBA',offers:[],teams:[{name:'Celtics',short:'BOS'},{name:'Spurs',short:'SAS'}],
   props:[{...offer,player:'Ana Ruiz',stat:'pts',line:14.5}]};
- const player={name:'Ana Ruiz',side:0,id:101,team:'BOS',logs:each(i=>({pts:i<4?18:8,min:29})),vipAvailable:true};
+ const player={name:'Ana Ruiz',side:0,id:101,team:'BOS',logs:full(i=>({id:101,pts:hit(i)?18:8,min:29})),vipAvailable:true};
  const nba=valued(hoops,[[],[]],[player])[0];
- assert.equal(nba.category,'player');assert.equal(nba.q.line,14.5);assert.equal(nba.v.p,.625);
+ assert.equal(nba.category,'player');assert.equal(nba.q.line,14.5);assert.equal(nba.v.p,.75);
  assert.match(cardText(nba),/29 minutos/);
  for(const changes of [{name:'Otra'},{vipAvailable:false},{flag:'Out'}])assert.equal(valued(hoops,[[],[]],[{...player,...changes}]).length,0);
  assert.equal(valued(hoops,[[],[]],[player,{...player,id:102,team:'SAS',side:1}]).length,0);
+ // El perfil reciente prevalece aunque la tasa total sugiera valor.
+ const {vipBalance}=await import('./web/historial.mjs');
+ const {recentHistory,qualified}=await import('./web/vip-engine.mjs');
+ const {matchMarkets:priced}=await import('./web/desk-analysis.mjs');
+ const {numbers}=await import('./web/analyst.mjs');
+ const {totalResult}=await import('./web/markets.mjs');
+ const balance=vipBalance([{vip:true,p:.75,result:.75},{vip:true,p:.65,result:-1},{vip:true,p:.7,result:0},{vip:true,p:.85,result:null},{p:.6,result:1}]);
+ assert.deepEqual(balance,{saved:4,pending:1,voids:1,wins:1,losses:1,rate:.5,forecast:.7,net:-.25});
+ assert.equal(vipBalance([{vip:true,p:.9,result:null}]).forecast,null);
+ const visitor=valued({...event,offers:[{book:'Casa',prices:[4.5,3.2,1.9]}]},[stable[1],stable[0]])[0];
+ assert.equal(visitor.index,2);assert.equal(visitor.row.side,1);assert.match(visitor.choice,/Visita/);
+ const ah=valued({...event,offers:[{book:'Casa',handicap:{line:1.5,prices:[1.95,1.9]}}]},[stable[1],stable[0]])[0];
+ assert.ok(ah&&ah.row.side===1&&ah.q.line===1.5&&ah.ev.stats.own.hits===8);
+ assert.ok(ah.choice.includes('Visita')&&ah.choice.includes('-1,5'));
+ const merged=recentHistory([{gameId:'4',date:stamp(-8000)},{gameId:'2',date:stamp(8000)},{gameId:'4',date:stamp(-7000)},{gameId:'1',date:stamp(-4000)}],now);
+ assert.deepEqual(merged.map(m=>m.gameId),['1','4']);
+ noValue({offers:[{...event.offers[0],quoteTime:stamp(-3600001)}]});
+ const totals={...hoops,props:[],offers:[{book:'Casa',totalMarket:{line:220.5,prices:[1.90,1.95]}}]};
+ const logs=cond=>[0,1].map(()=>full(i=>({a:cond(i)?120:99,b:110})));
+ const falling=logs(i=>i<2||i>=5);
+ const weak=vipScreen(totals,falling).candidates.find(x=>x.book);
+ assert.ok(weak.q.over&&weak.v.expected>0&&weak.v.downside<-.28);
+ assert.equal(weak.ev.last.hits,2);assert.equal(weak.v.reason,'recent');
+ assert.equal(weak.tier,'review');assert.ok(!qualified(weak));
+ assert.equal(selectVip([weak,...watched.candidates]).length,0);
+ assert.ok(priced(totals,falling).every(x=>!x.eligible));
+ const answer=numbers({...weak.e,vipView:weak.q},weak.row,weak.q,weak.ev);
+ assert.match(answer,/Fuera de VIP.*últimos cinco.*−?28,1 %.*Valor esperado/);
+ const conflict=logs(i=>![4,8,9].includes(i));
+ conflict[0].forEach((m,i)=>m.home=[0,4,8,9].includes(i));
+ assert.equal(vipScreen(totals,conflict).candidates.find(x=>x.book).v.reason,'venue');
+ for(const over of [true,false]){
+  const games=logs(i=>hit(i)===over);
+  const x=valued(totals,games)[0];
+  assert.ok(x&&x.v.eligible&&qualified(x));
+  assert.equal(x.q.over,over);assert.equal(x.v.price,over?1.90:1.95);
+  assert.equal(x.ev.stats.own.hits,8);assert.equal(x.q.line,220.5);
+  assert.equal(x.v.expected,x.v.p*x.v.price-1);
+  assert.equal(qualified({...x,q:{...x.q,over:!over}}),false);
+  assert.equal(qualified(x,now+120001),false);
+  assert.ok(x.choice.startsWith(over?'Más de 220,5':'Menos de 220,5'));
+  assert.equal(totalResult(x.index,221),over);assert.equal(totalResult(x.index,220),!over);
+  const y=priced(totals,games)[0];
+  assert.equal(y.eligible,true);assert.equal(y.trend.over,over);assert.equal(y.price,x.v.price);
+ }
+ const lessMinutes={...player,logs:player.logs.map((z,i)=>({...z,min:i<3?12:z.min}))};
+ assert.equal(vipScreen(hoops,[[],[]],[lessMinutes]).candidates.find(x=>x.book).v.reason,'minutes');
  const game={gameId:'nba42',gameDateTimeUTC:stamp(-200000),gameStatus:3,homeTeam:{teamTricode:'BOS',teamName:'Celtics',score:109},awayTeam:{teamTricode:'SAS',teamName:'Spurs',score:106}};
  const results=nbaPrevious(hoops,[game,game,{...game,gameId:'next',gameStatus:1},{...game,gameId:'zero',homeTeam:{...game.homeTeam,score:0}}]);
  assert.deepEqual(results.map(i=>i.map(x=>x.a)),[[109],[106]]);
  const atp={...event,sport:'tennis',slug:'atp',offers:[],league:'ATP',specials:[{...offer,key:'sets',side:-1,line:2.5}]};
- const sets=[0,1].map(()=>each(i=>({sets:i<4?3:2})));
+ const sets=[0,1].map(()=>full(i=>({sets:hit(i)?3:2})));
  const tennis=valued(atp,sets)[0];
  assert.equal(tennis.category,'set');assert.equal(tennis.q.line,2.5);
  assert.ok(!vipScreen(atp,sets).candidates.some(x=>x.row.key==='win'));
  const nfl={...event,sport:'football',slug:'nfl',league:'NFL',offers:[{book:'Casa',totalMarket:{line:43.5,prices:[1.9,2.05]}}]};
- const football=valued(nfl,[0,1].map(()=>each(i=>({a:24,b:i<4?23:17}))))[0];
+ const football=valued(nfl,[0,1].map(()=>full(i=>({a:24,b:hit(i)?23:17}))))[0];
  assert.equal(football.category,'total');assert.equal(football.q.line,43.5);
- const all=[home,special,tennis,nba,football,...watched.candidates];
+ const all=[home,strongHome,special,tennis,nba,football,...watched.candidates];
  assert.equal(selectVip(all).length,4);assert.equal(selectVip(all,{category:'team'})[0],special);
  assert.equal(selectVip(all,{sport:'tennis'})[0],tennis);
  assert.equal(selectVip(all,{league:'NBA'})[0],nba);

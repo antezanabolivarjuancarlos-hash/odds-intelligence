@@ -1,4 +1,4 @@
-import {csvCell,personalLedger} from './historial.mjs';
+import {csvCell,personalLedger,vipBalance} from './historial.mjs';
 import {analysisForDay,nbaHistory} from './vip-data.mjs';
 import {vipController} from './vip-view.mjs';
 import {recordPrices} from './quote-history.mjs';
@@ -281,7 +281,7 @@ async function choose(e,book='',force=false){e={...e};e.captureTime=captured;sel
 function saveSelection(p,button){
  let record=store.find(t=>t.id===String(p.e.id)&&t.sport===p.e.sport&&t.index===p.i);
  if(!record){
-  record={id:String(p.e.id),sport:p.e.sport,match:p.e.teams.map(t=>t.name).join(' vs. '),choice:p.choice,index:p.i,book:p.book,price:p.price,p:p.p,stamp:p.stamp,result:null};
+  record={id:String(p.e.id),sport:p.e.sport,match:p.e.teams.map(t=>t.name).join(' vs. '),choice:p.choice,index:p.i,book:p.book,price:p.price,p:p.p,stamp:p.stamp,result:null,...(p.vip?{vip:true}:{})};
   store.push(record);
  }
  saved();
@@ -289,14 +289,22 @@ function saveSelection(p,button){
  button.disabled=true;
  syncLedger().then(()=>{
   const ok=record.synced===String(record.result);
-  button.textContent=ok?'Guardado en tu cuenta':'Sin guardar · Reintentar';
+  button.textContent=ok?p.vip&&!record.vip?'Ya guardado sin etiqueta VIP':'Guardado en tu cuenta':'Sin guardar · Reintentar';
   button.disabled=ok;
  });
 }
 function saved(){showHistory()}
 function settle(){let changed=false;for(let p of store){let e=events.find(t=>t.sport===p.sport&&String(t.id)===p.id);if(!e||e.state!=='post'||p.result!=null||!/final|full time|ft/i.test(e.detail))continue;let [a,b]=e.teams.map(t=>/^\d+$/.test(String(t.score))?Number(t.score):NaN);if(![a,b].every(Number.isFinite))continue;if(p.index>=1000){if(e.sport==='soccer'&&/pen|extra|aet/i.test(e.detail))continue;p.result=totalResult(p.index,a+b)?p.price-1:-1;changed=true;continue}if(e.sport==='football'&&a===b){p.result=0;changed=true;continue}let idx=a>b?0:a===b?1:e.sport==='soccer'?2:1;if(e.sport==='soccer'&&/pen|extra|aet/i.test(e.detail))continue;p.result=idx===p.index?p.price-1:-1;changed=true}if(changed){saved();syncLedger()}}
 function historyState(p){if(p.result==null)return '<span class="hist-state pending">Pendiente</span>';const label=p.result>0?'Acertado':p.result<0?'Fallado':'Devuelto';return '<span class="hist-state '+(p.result>0?'win':p.result<0?'loss':'')+'">'+label+' · '+fmt(p.result)+' u</span>'}
-function showHistory(){let closed=store.filter(x=>x.result!=null),net=closed.reduce((s,p)=>s+p.result,0);$('history').innerHTML=store.length?'<p>'+store.length+' registros en tu cuenta · '+closed.length+' resueltos · Balance '+fmt(net)+' u · Yield '+(closed.length?pc(net/closed.length):'—')+'</p>'+store.slice().reverse().map(p=>'<div class="pick"><b>'+esc(p.choice)+'</b> · '+fmt(p.price)+' · '+esc(p.book)+'<p>'+esc(p.match)+' · '+esc(stampText(p.stamp))+' · '+historyState(p)+'</p></div>').join(''):'Los análisis que guardes aparecerán aquí. Se conservan con la cuota y la fecha de consulta.'}
+function vipReport(){
+ const b=vipBalance(store);
+ if(!b.saved)return '';
+ const rate=b.rate==null?'Aún no hay resultados para comparar.':
+  'Aciertos reales '+pc(b.rate)+' · Probabilidad media estimada '+pc(b.forecast)+' · Balance '+fmt(b.net)+' u.';
+ return '<aside class="vip-report"><b>Mis VIP guardados</b><p>'+b.wins+' aciertos · '+b.losses+' fallos · '+b.pending+' pendientes'+(b.voids?' · '+b.voids+' devueltos':'')+'</p><p>'+rate+'</p>'+
+  '<small>Solo incluye tus selecciones VIP guardadas con marcador verificable. Abre la fecha y el deporte en Cartelera para revisar pendientes. Se cuenta una unidad por selección.</small></aside>';
+}
+function showHistory(){let closed=store.filter(x=>x.result!=null),net=closed.reduce((s,p)=>s+p.result,0);$('history').innerHTML=store.length?vipReport()+'<p>'+store.length+' registros en tu cuenta · '+closed.length+' resueltos · Balance '+fmt(net)+' u · Yield '+(closed.length?pc(net/closed.length):'—')+'</p>'+store.slice().reverse().map(p=>'<div class="pick"><b>'+(p.vip?'VIP · ':'')+esc(p.choice)+'</b> · '+fmt(p.price)+' · '+esc(p.book)+'<p>'+esc(p.match)+' · '+esc(stampText(p.stamp))+' · '+historyState(p)+'</p></div>').join(''):'Los análisis que guardes aparecerán aquí. Se conservan con la cuota y la fecha de consulta.'}
 $('detail').onclick=e=>{let n=e.target.dataset.n;if(n){span=Number(n);renderLab(selected,periodRows)}if(e.target.dataset.savepick!==undefined){let p=listedPicks[Number(e.target.dataset.savepick)];if(!p||!valid(p.e)){e.target.textContent='Actualiza la cartelera';return}saveSelection(p,e.target)}};
 $('radar').onclick=async()=>{
  const gen=++scan,targets=visible().filter(e=>e.state==='pre'&&Date.parse(e.date)>Date.now()&&e.sport!=='tennis'),found=[];
@@ -317,7 +325,7 @@ $('radar').onclick=async()=>{
  $('radar').disabled=false;
 };
 $('radarResult').onclick=e=>{let id=e.target.closest('[data-go]')?.dataset.go;if(id){span=10;choose(events.find(x=>x.id===id));$('detail').scrollIntoView({behavior:'smooth'})}};
-$('export').onclick=()=>{let keys=['stamp','match','sport','choice','price','book','p','result'];let blob=new Blob(['\uFEFF'+[keys,...store.map(p=>keys.map(k=>p[k]??''))].map(a=>a.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='historial-odds.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+$('export').onclick=()=>{let keys=['stamp','match','sport','choice','price','book','p','result','vip'];let blob=new Blob(['\uFEFF'+[keys,...store.map(p=>keys.map(k=>p[k]??''))].map(a=>a.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='historial-odds.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
 $('list').onclick=e=>{let id=e.target.closest('[data-id]')?.dataset.id;if(id){choose(events.find(x=>x.id===id));$('detail').focus({preventScroll:true});$('detail').scrollIntoView({behavior:'smooth',block:'start'})}};
 const boardQuery=$('board-query'),queryForm=boardQuery.querySelector('form'),queryStatus=boardQuery.querySelector('[role=status]');
 queryForm.onsubmit=ev=>{
@@ -401,4 +409,4 @@ $('date').value=day(Date.now());$('range').onchange=$('league').onchange=$('date
 $('showAll').onclick=()=>{const reload=!!$('league').value;for(const id of ['search','state','league','band'])$(id).value='';if(reload)refreshView();else filter()};
 $('search').oninput=$('state').onchange=$('band').onchange=filter;tabs();showHistory();load();$('clock').textContent=clock(Date.now())+' BOT';setInterval(()=>{$('clock').textContent=clock(Date.now())+' BOT';if(!['pulse','vip'].includes(document.body.dataset.mode)&&!document.hidden&&desks.mode==='board'&&!document.activeElement?.closest('form')&&(sport==='tennis'||events.some(e=>e.state==='in'))&&day(Date.now())===$('date').value)pollBoard()},60000);
 
-syncLedger(true);
+syncLedger(true).then(settle);

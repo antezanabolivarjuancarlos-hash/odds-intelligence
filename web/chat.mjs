@@ -320,7 +320,7 @@ const paragraphNote=text=>'<p>'+esc(text)+'</p>';
 const conversations=new Map();
 export function attachChat(node,e){
  node.className='chat';node.id=e.vipView?'vip-chat':'match-chat';
- const names=e.teams.map(t=>t.name),key=[e.sport,e.id,e.date,...names].join('|');
+ const names=e.teams.map(t=>t.name),key=[e.sport,e.id,e.date,...names,...(e.vipView?['vip',e.vipView.id,e.vipView.line,e.vipView.over]:[])].join('|');
  const store=conversations.get(key)||{items:[],last:null};
  if(conversations.size>=12&&!conversations.has(key))conversations.delete(conversations.keys().next().value);
  conversations.set(key,store);

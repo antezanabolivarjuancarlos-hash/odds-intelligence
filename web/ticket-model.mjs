@@ -1,4 +1,4 @@
-import {evidence} from './line-evidence.mjs';
+import {evidence,valuation,caution} from './line-evidence.mjs';
 import {historyMarkets,evaluateTrend,decimal} from './trend-data.mjs';
 import {decodeMarket,eventKey,matchName,priceValue} from './ticket-parse.mjs';
 import {matchMarkets} from './desk-analysis.mjs';
@@ -57,7 +57,9 @@ export function assessLeg(leg,e,now=Date.now()){
  let pick;try{pick=decodeMarket(e,rows,leg.market,leg.link,leg.event)}catch(err){return pause(err.message)}
  const {row,q}=pick;
  const ev=evidence(e,row,q),lines=explain(e,row,q,ev);
- const {stats:{own,offers},p,stress,ready,good}=ev;
+ const {stats:{own,offers},p,ready,good}=ev;
+ const verdict=valuation(e,row,{...q,price:price||undefined},ev);
+ const stress=verdict.stress??ev.stress;
  const title=describe(row,q),source=[...new Set(own.known.map(g=>g.statsSource||g.source||e.source||'ESPN'))].join(' · ');
  const base={...identity,title,lines,source,own,grade:'wait',decision:'Revisar',signature:row.id+'|'+q.line+'|'+q.over};
  const blocked=reason=>({...base,reason});
@@ -73,16 +75,13 @@ export function assessLeg(leg,e,now=Date.now()){
  if(!price)return {...result,reason:'Falta una cuota decimal válida. Solo habría margen por encima de '+fmt(1/p)+' según esta muestra.'};
  const implied=1/price,evPct=p*price-1,stressEv=stress*price-1;
  const gap=Math.abs(implied-p)>=.25;
- const eligible=good&&price>=1.4&&price<=3&&stressEv>=.03&&!gap&&(!row.player||row.player.vipAvailable===true);
+ const eligible=verdict.eligible;
  const grade=evPct<=0?'remove':eligible?'keep':'wait';
  const decision=grade==='remove'?'Quitar':eligible?'Mantener en estudio':'Revisar';
  const reason=evPct<=0?'La cuota no compensa la frecuencia estimada. Tendría que superar '+fmt(1/p)+' para cubrir el riesgo según el historial.':
    gap?'La diferencia frente al precio alcanza o supera 25 puntos. Revisa primero el mercado, el decimal y las posibles bajas.':
    !good?'La muestra es corta o incompleta. El valor positivo depende de pocos partidos.':
-   stressEv<.03?'El margen se vuelve frágil al usar el historial más débil. Revisaría la línea antes de incluirla.':
-   price<1.4?'La cuota está por debajo de 1,40 y aporta poco al retorno combinado.':
-   price>3?'La cuota es alta. Una serie corta puede sobreestimar un resultado poco frecuente.':
-   row.player&&!row.player.vipAvailable?'Falta confirmar disponibilidad y minutos del jugador.':'El precio supera el equilibrio incluso al reducir la estimación. Antes de mantenerla, verifica alineaciones y cuota final.';
+   !eligible?caution(verdict):'El precio supera el equilibrio incluso al reducir la estimación. Antes de mantenerla, verifica alineaciones y cuota final.';
  lines.push('La cuota exige '+pc(implied)+' para alcanzar el equilibrio. La estimación histórica es '+pc(p)+', una diferencia de '+signed(p-implied).replace(' %',' puntos porcentuales')+'. En el escenario prudente baja a '+pc(stress)+' y el valor esperado pasa a '+signed(stressEv)+'.');
  const change=eligible?'':alternative(e,row,q,ev,groups,players);
  return {...result,grade,decision,reason,implied,ev:evPct,stressEv,change};

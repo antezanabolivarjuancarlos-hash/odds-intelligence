@@ -1,4 +1,5 @@
 import {escapeText as esc,dateOf,decimal} from './trend-data.mjs';
+import {caution} from './line-evidence.mjs';
 import {sports,formatPrice as price,percent,signed,labels} from './vip-engine.mjs';
 import {discrepancy,priceTime} from './odds-desk.mjs';
 export const localTime=d=>new Date(d).toLocaleTimeString('es-BO',{hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:'America/La_Paz'});
@@ -8,16 +9,19 @@ const text=t=>'<p>'+esc(t)+'</p>';
 const metric=(label,value)=>'<div><small>'+esc(label)+'</small><strong>'+esc(value)+'</strong></div>';
 const recentText=(data,r)=>!data?.n?'sin datos':record(data)+(r.binary?'':', media '+number(data.mean));
 function summary(x){
- const {v,ev,row,tier,minimum}=x;
- const good=v.eligible&&tier==='value';
- if(row.player&&!row.player.vipAvailable)return 'Revisa la disponibilidad de '+row.player.name+' y su rol antes de interpretar el historial.';
- if(!v.p)return ev.ready?'Falta confirmar cómo se liquida el empate. Solo se muestra el historial.':'La muestra aún es corta. Hay frecuencias observadas, sin una probabilidad estimada fiable.';
- if(tier==='watch')return 'Esta línea es una referencia estadística. Con la estimación actual, buscaría una cuota desde '+price(minimum)+'.';
- if(v.gap)return 'La estimación se aleja al menos 25 puntos de lo que exige la cuota. Comprueba el mercado y sus reglas.';
- if(tier==='review')return 'La cuota disponible no cubre el riesgo estimado. El umbral de interés es '+price(minimum)+'.';
- const diff=number(100*(v.p-1/v.price));
- return 'La cuota exige '+percent(1/v.price)+'. La estimación la supera por '+diff+' puntos porcentuales.'+
-  (good?' Mantiene margen en el escenario prudente.':!ev.good?' La muestra es reducida.':v.stress*v.price<=1?' Con el cálculo prudente se pierde el margen.':' Conviene confirmar la cuota antes del inicio.');
+ const {v,tier,minimum}=x;
+ const target=minimum&&minimum<=3?' Se necesitaría una cuota de al menos '+price(minimum)+' para el margen prudente.':'';
+ if(tier==='watch')return 'Solo historial. Falta una cuota vigente para la línea exacta.'+(v.reason==='missing'?target:' '+caution(v));
+ if(tier==='review')return caution(v)+(['fragile','negative','projection'].includes(v.reason)?target:'');
+ return 'La cuota exige '+percent(1/v.price)+'. La estimación supera ese umbral por '+number(100*(v.p-1/v.price))+' puntos. Si la cuota baja de '+price(minimum)+', deja de cumplir el filtro.';
+}
+function audit(x){
+ const {v,book,ev}=x;
+ if(!book||!v.p)return '';
+ const legs=ev.recents.map((s,i)=>'<b>'+esc((ev.recents.length>1?(x.e.teams[i?1-x.row.side:x.row.side]?.short||x.e.teams[i?1-x.row.side:x.row.side]?.name)+' · ':'')+record(s))+'</b>').join('');
+ const margin=v.downside;
+ return '<div class="vp-check"><div><span>Últimos 5</span>'+legs+'</div>'+
+ '<div><span>Retorno prudente</span><b class="'+(margin>=.03?'vp-pass':'vp-warn')+'">'+signed(margin)+'</b></div></div>';
 }
 function narrative(x){
  const {e,row,ev,v,book,archive}=x;
@@ -44,7 +48,11 @@ function narrative(x){
   out+=text('Solo cuentan apariciones registradas. Un cambio de minutos o de función puede alterar el resultado.');
  }
  if(v.p){
-  out+=text('Cuota justa estimada de '+price(1/v.p)+'. Al usar la serie ajustada más débil y restar cinco puntos porcentuales, la estimación baja a '+percent(v.stress)+'.'+(v.price?' El valor esperado en ese escenario es '+signed(v.stress*v.price-1)+'.':''));
+  for(const vloc of v.venues)out+=text(e.teams[vloc.side].name+(vloc.side?' como visitante':' como local')+' · '+record(vloc)+' para la misma condición.'+(vloc.conflict?' El cambio de sede pesa en contra.':''));
+  if(Number.isFinite(book?.fairShare))out+=text('En '+book.book+', al quitar el margen proporcional de todas las opciones de esta línea, la referencia de mercado es '+percent(book.fairShare)+'.');
+  if(v.projection!=null)out+=text('Contraste por marcadores · '+percent(v.projection)+' para este mismo lado. Se usan los mismos antecedentes con otro cálculo.');
+  out+=text('Con un acierto menos en la serie más sensible, la estimación sería '+percent(v.less)+'. La serie más débil con el ajuste de cinco puntos da '+percent(ev.stress)+'.');
+  out+=text('Cuota justa estimada de '+price(1/v.p)+'. El escenario prudente usa la menor de las estimaciones de contraste, '+percent(v.stress)+'.'+(v.price?' Su retorno esperado es '+signed(v.downside)+'.':''));
  }
  if(book?.alert)out+=text(discrepancy(book));
  if(archive)out+=text('Archivo de Football-Data · '+archive.book+' '+price(archive.price)+' del '+new Date(archive.time).toLocaleDateString('es-BO',{timeZone:'America/La_Paz'})+'. Falta una cuota reciente para estimar el valor.');
@@ -62,19 +70,20 @@ function ticks(own,r){
 }
 export function cardText(x){
  const {e,tier,choice,v,ev,row,book,minimum}=x;
- const badge=tier==='watch'?'En seguimiento':labels[tier];
+ const badge=labels[tier];
  const top=book?'<strong>'+price(book.price)+'</strong><small>'+esc(book.book)+'</small>':
-  '<strong>'+(minimum?price(minimum):'—')+'</strong><small>'+(minimum?'Cuota objetivo':'Sin cuota')+'</small>';
+  '<small>Solo historial</small>';
  const league=/^(?:all|nba|nfl)$/i.test(e.league)?'':/^(?:atp|wta)$/i.test(e.league)?e.league.toUpperCase():e.league;
  const comp=[sports[e.sport],league,localTime(e.date)+' BOT'].filter(Boolean).join(' · ');
- const estimations=metric('Estimación',v.p?percent(v.p):'—')+metric('Cuota justa',v.p?price(1/v.p):'—')+
+ const estimations=metric('Prob. estimada',v.p?percent(v.p):'—')+metric(tier==='value'?'Mínimo VIP':'Cuota justa',tier==='value'?price(minimum):v.p?price(1/v.p):'—')+
   metric(book?'Valor esperado':'Últimos 5',book?v.expected!=null?signed(v.expected):'—':record(ev.last));
  return '<div class="vp-kicker"><span>'+esc(comp)+'</span><b>'+badge+'</b></div>'+
   '<h3>'+esc(e.teams.map(t=>t.name).join(' vs. '))+'</h3>'+
   '<div class="vp-choice"><b>'+esc(choice)+'</b><div>'+top+'</div></div>'+
   (book?'<small class="vp-stamp">'+esc(priceTime(book))+'</small>':'<small class="vp-stamp">Sin precio reciente para esta selección</small>')+
+  (tier==='value'?'':text(summary(x)))+
   '<div class="vp-metrics">'+estimations+'</div>'+
-  ticks(ev.stats.own,row)+text(summary(x))+
+  audit(x)+ticks(ev.stats.own,row)+(tier==='value'?text(summary(x)):'')+
   '<details class="vp-argument"><summary>Ver argumento y riesgos</summary>'+narrative(x)+'</details>'+
   (!e.external&&e.sport!=='tennis'?'<details class="vp-context"><summary>Contexto del partido</summary><div></div></details>':'')+
   '<div class="vp-actions"><button type="button" data-ask>Gráfica y chat</button>'+

@@ -78,3 +78,15 @@ export function personalLedger(store,render,scope){
  window.addEventListener('online',()=>{if(!retry.hidden)sync(true)});
  return sync;
 }
+// Only outcomes that can be settled from the final score. No backfilling of
+// old records and no treating an unresolved result as a loss.
+export function vipBalance(records){
+ const saved=records.filter(p=>p.vip===true);
+ const decided=saved.filter(p=>Number.isFinite(p.result)&&p.result!==0);
+ const wins=decided.filter(p=>p.result>0).length;
+ const voids=saved.filter(p=>p.result===0).length;
+ return {saved:saved.length,pending:saved.length-decided.length-voids,voids,wins,losses:decided.length-wins,
+  rate:decided.length?wins/decided.length:null,
+  forecast:decided.length?decided.reduce((sum,p)=>sum+p.p,0)/decided.length:null,
+  net:decided.reduce((sum,p)=>sum+p.result,0)};
+}

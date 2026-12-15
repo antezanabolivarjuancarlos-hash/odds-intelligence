@@ -84,12 +84,26 @@ Con Node.js 22 o posterior, ejecuta `node test.mjs` para comprobar las funciones
 
 ## Picks VIP por jornada
 
-1. Elige la fecha en horario de Bolivia. La vista inicial reúne fútbol, NBA, tenis y NFL. Puedes filtrar por deporte, competición, tipo de mercado y estado. Al actualizar se conservan los filtros disponibles.
-2. La primera tanda revisa hasta 24 partidos por iniciar. Las tarjetas aparecen mientras se reciben los datos. Se presentan hasta seis a la vez y una por encuentro. Usa **Ver más selecciones** o **Analizar más partidos** para ampliar la revisión.
-3. **Valor estimado** exige una línea exacta con cuota reciente desde 1,40 y un resultado positivo al multiplicar la estimación por esa cuota y restar uno. Las diferencias de al menos 25 puntos porcentuales respecto a la probabilidad implícita se dejan en revisión. Las líneas de jugadores necesitan datos adicionales de disponibilidad.
-4. **En seguimiento** muestra una referencia estadística sin precio vigente. La cuota objetivo es el primer precio de dos decimales por encima del equilibrio, con un mínimo de 1,40. **En revisión** indica que la comparación requiere más datos, más comprobaciones o un precio mejor.
-5. En **Ver argumento y riesgos** puedes contrastar los últimos cinco partidos, el registro ante rivales, el último fallo y un escenario prudente. **Gráfica y chat** abre la selección exacta y permite cambiar la línea. **Fuentes y cobertura** indica qué consultas se completaron.
+Abre **Picks VIP**, elige una fecha de Bolivia y filtra por deporte, competición o mercado. Se revisan fútbol, NBA, tenis y NFL. La primera tanda analiza hasta 24 partidos previos al inicio. Si ninguno supera el filtro se intenta otra tanda cuando haya más encuentros pendientes. Puedes pedir más partidos y actualizar las cuotas.
 
-El análisis usa hasta diez antecedentes por serie. Cada serie necesita al menos cinco datos válidos, con tres observaciones entre los últimos cinco. La frecuencia ajustada se calcula sumando un acierto y un fallo al historial. Cuando hay dos series comparables, se promedian sus frecuencias ajustadas. Las muestras más cortas se muestran solo como historial. El cálculo prudente toma la menor frecuencia ajustada entre las series completas y recientes y descuenta cinco puntos porcentuales.
+- **Valor VIP** muestra hasta una selección por encuentro en la vista actual. La casa, el mercado, el jugador o equipo, la línea y el sentido deben coincidir con la oferta. Solo se muestran partidos cuyo análisis terminó. Si ninguno cumple, esta lista queda vacía.
+- **En revisión** explica los motivos de descarte de líneas con precio, por ejemplo una caída reciente, la sede o la falta de datos del jugador.
+- **Sin cuota** reúne referencias estadísticas para las que falta un precio vigente. Las referencias de archivo tampoco sirven para decidir el valor actual.
 
-Las cuotas caducan al iniciar el partido o al agotarse su vigencia. Usa **Actualizar** para pedir nuevos precios. El historial, los precios de archivo y las estimaciones estadísticas no garantizan resultados ni confirman que una casa ofrezca hoy el mismo mercado.
+### Cómo se calcula el valor
+
+Cada serie debe tener al menos ocho datos de los diez últimos partidos y cuatro de los cinco más recientes. Se exige mayoría de aciertos en cada serie y ventana reciente. El cálculo suma un acierto y un fallo a cada serie y promedia las frecuencias ajustadas. El mínimo es 60 %. Cuando hay cuatro o más registros en la sede correspondiente, se descartan los casos con un tercio de aciertos o menos. Se revisa la disponibilidad de los jugadores y la caída de minutos en NBA.
+
+El retorno esperado por unidad es la probabilidad estimada multiplicada por la cuota decimal menos uno. Para el escenario prudente se toma la menor de las siguientes probabilidades disponibles.
+
+- La frecuencia ajustada más baja entre las series completas y recientes menos cinco puntos porcentuales.
+- La estimación tras convertir un acierto en fallo en la serie que más influye.
+- La probabilidad del modelo de marcadores para el mismo lado del resultado o total, cuando corresponde.
+
+El retorno prudente debe alcanzar el 3 %. La cuota debe estar entre 1,40 y 3,00 y la diferencia absoluta entre la estimación y el inverso de la cuota debe ser inferior a 25 puntos porcentuales. El mínimo de la tarjeta es el primer precio de dos decimales que mantiene el margen prudente con los datos de la consulta. Las comprobaciones de disponibilidad y discrepancia siguen vigentes. Las capturas caducan en dos minutos o al comenzar el partido. Si la fuente indica su hora de actualización, el precio debe tener menos de una hora.
+
+**Gráfica y chat** abre la selección exacta. **Ver argumento y riesgos** permite contrastar las dos muestras cuando existen, el último fallo, la sede y los escenarios. Los filtros son reglas de selección. Las probabilidades y los retornos son estimaciones y cada selección puede perder.
+
+### Medir los resultados
+
+Usa **Guardar VIP** en resultados y totales que la app puede resolver con el marcador final. Vuelve a la fecha y el deporte en **Cartelera** después del partido para actualizar el resultado. En **Mi historial** encontrarás **Mis VIP guardados** y la exportación CSV. El balance usa una unidad por selección y compara la proporción de aciertos con la media de probabilidades de las selecciones resueltas. Se separan pendientes y devoluciones. Solo se cuentan las selecciones nuevas que hayas guardado como VIP, sin modificar el precio original de un registro anterior. Es un balance personal de esa muestra.
